@@ -1,0 +1,252 @@
+// Use DBML to define your database structure
+// Docs: https://dbml.dbdiagram.io/docs
+
+
+
+Table users {
+  id integer [primary key]
+  name varchar
+  phone varchar
+  email varchar [null]
+  adresse varchar [null]
+  role enum ("staff", "caisse", "admin")
+  status enum ("actif",'inactif')
+  password varchar
+  created_at timestamp
+  synced bool
+  last_sync_time timestamp
+  updateted_at timestamp
+}
+
+Table familles {
+  id integer [primary key]
+  name varchar
+  description varchar
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+Table categories {
+  id integer [primary key]
+  name varchar
+  description varchar
+  famille_id integer [not null]
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+Table clients {
+  id integer [primary key]
+  name varchar [not null]
+  phone varchar [not null]
+  email varchar [null]
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+
+Table supplyers {
+  id integer [primary key]
+  name varchar [not null]
+  phone varchar [not null]
+  email varchar [null]
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+Table produits {
+  id integer [primary key]
+  name varchar
+  description text [note: 'Content of the post']
+  stock integer [not null]
+  seuil integer [not null]
+  price integer [not null]
+  user_id integer [not null]
+  supplyer_id integer [null]
+  category_id integer [null]
+  status varchar
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+
+
+Table sales {
+  id integer [primary key]
+  client_id integer [null]
+  user_id integer [not null]
+  total_amount integer [not null]
+  pay_status enum ("payer", "non paye")
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+Table sale_details {
+  id integer [primary key]
+  sale_id integer [null]
+  produit_id integer [not null]
+  quantity integer [not null]
+  price integer [not null]
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+
+Table invoices {
+  id integer [primary key]
+  sale_id integer [not null]
+  invoice_number varchar
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+Table stock_movements{
+  id integer [primary key]
+  produit_id integer [not null]
+  type varchar
+  raison varchar
+  quantity integer
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+Table inventory_sessions{
+  id integer [primary key]
+  name varchar
+  date datetime
+  status varchar
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+Table inventory_details{
+  id integer [primary key]
+  session_id integer [not null]
+  produit_id integer [not null]
+  system_quantity integer [not null]
+  physical_quantity integer [not null]
+  difference integer
+  unit_price integer
+  system_value double
+  physical_value double
+  difference_value double
+  synced bool
+  last_sync_time timestamp
+  created_at timestamp
+  updateted_at timestamp
+}
+
+
+
+
+Ref inventoryDetailsSession: inventory_details.session_id > inventory_sessions.id // many-to-one
+Ref inventoryDetailsProduits: inventory_details.produit_id > produits.id // many-to-one
+Ref stockMovementProduits: stock_movements.produit_id > produits.id // many-to-one
+Ref saleInvoices: invoices.sale_id > sales.id // many-to-one
+Ref produitsdetails: sale_details.produit_id > produits.id // many-to-one
+Ref details: sale_details.sale_id > sales.id // many-to-one
+Ref clientSales: sales.client_id > clients.id // many-to-one
+Ref userSales: sales.user_id > users.id // many-to-one
+Ref supplyerProduits: produits.supplyer_id > supplyers.id // many-to-one
+Ref categoriyProduits: produits.category_id > categories.id // many-to-one
+Ref familleCategories: categories.famille_id > familles.id // many-to-one
+Ref userProduits: produits.user_id > users.id // many-to-one
+
+
+#permission
+$describedPermissions = [
+    'view users' => 'Voir les utilisateurs',
+    'create users' => 'Créer des utilisateurs',
+    'edit users' => 'Modifier les utilisateurs',
+    'delete users' => 'Supprimer les utilisateurs',
+
+    'view clients' => 'Voir les clients',
+    'create clients' => 'Créer des clients',
+    'edit clients' => 'Modifier les clients',
+    'delete clients' => 'Supprimer les clients',
+
+    'view supplyers' => 'Voir les fournisseurs',
+    'create supplyers' => 'Créer des fournisseurs',
+    'edit supplyers' => 'Modifier les fournisseurs',
+    'delete supplyers' => 'Supprimer les fournisseurs',
+
+    'view familles' => 'Voir les familles de produits',
+    'create familles' => 'Créer des familles de produits',
+    'edit familles' => 'Modifier les familles de produits',
+    'delete familles' => 'Supprimer les familles de produits',
+
+    'view categories' => 'Voir les catégories',
+    'create categories' => 'Créer des catégories',
+    'edit categories' => 'Modifier les catégories',
+    'delete categories' => 'Supprimer les catégories',
+
+    'view products' => 'Voir les produits',
+    'create products' => 'Créer des produits',
+    'edit products' => 'Modifier les produits',
+    'delete products' => 'Supprimer les produits',
+
+    'view orders' => 'Voir les commandes',
+    'create orders' => 'Créer des commandes',
+    'edit orders' => 'Modifier les commandes',
+    'cancel orders' => 'Annuler les commandes',
+    'complete orders' => 'Compléter les commandes',
+
+    'view mouvements' => 'Voir les mouvements de stock',
+    'create mouvements' => 'Créer des mouvements de stock',
+    'edit mouvements' => 'Modifier les mouvements de stock',
+
+    'view ajustements' => 'Voir les ajustements de stock',
+    'create ajustements' => 'Créer des ajustements de stock',
+    'edit ajustements' => 'Modifier les ajustements de stock',
+
+    'view invoices' => 'Voir les factures',
+    'create invoices' => 'Créer des factures',
+    'print invoices' => 'Imprimer les factures',
+    'proforma invoices' => 'Créer des proformas',
+
+    'view inventory' => 'Voir les inventaires',
+    'create inventory' => 'Créer des inventaires',
+    'edit inventory' => 'Modifier les inventaires',
+    'close inventory' => 'Clôturer les inventaires',
+    'repport inventory' => 'Générer des rapports d’inventaire',
+
+    'view inventory_details' => 'Voir les détails d’inventaire',
+    'edit inventory_details' => 'Modifier les détails d’inventaire',
+    'ajust inventory_details' => 'Ajuster les détails d’inventaire',
+
+    'view roles' => 'Voir les rôles',
+    'edit roles' => 'Modifier les rôles',
+
+    'view permissions' => 'Voir les permissions',
+
+    'export data' => 'Exporter les données',
+];
+
+
+
+#database changed
+--table produit (purchase_price, code)
+--decimal type to integer
+--mouvement (ref, remove value dans unit, add uniti_price)
+-- invoice (pay_cod to unit_price)
+# inventaire detail (remove unit, unit_price, ajustment_id,)
+#add column color for familly

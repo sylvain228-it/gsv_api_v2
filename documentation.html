@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Documentation Technique GSV API</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary-color: #2E7D32;
+            --primary-light: #4CAF50;
+            --primary-dark: #1B5E20;
+            --background-light: #f5f5f5;
+            --background-dark: #121212;
+            --surface-light: #ffffff;
+            --surface-dark: #1e1e1e;
+            --text-primary-light: #212121;
+            --text-primary-dark: #ffffff;
+            --text-secondary-light: #757575;
+            --text-secondary-dark: #b0b0b0;
+            --error-color: #f44336;
+            --warning-color: #ff9800;
+            --success-color: #4caf50;
+            --info-color: #2196f3;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: var(--background-light);
+            color: var(--text-primary-light);
+            transition: all 0.3s ease;
+            line-height: 1.6;
+        }
+
+        body.dark-mode {
+            background: var(--background-dark);
+            color: var(--text-primary-dark);
+        }
+
+        .header {
+            background: linear-gradient(135deg, var(--primary-light), var(--primary-color));
+            color: white;
+            padding: 2rem 0;
+            position: sticky;
+            top: 0;
+            z-index: 1000;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            animation: slideDown 0.5s ease;
+        }
+
+        body.dark-mode .header {
+            background: linear-gradient(135deg, #1e5128, #0d2818);
+        }
+
+        .header-content {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 0 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .header h1 {
+            font-size: 2.5rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .header-icon {
+            font-size: 3rem;
+            animation: pulse 2s infinite;
+        }
+
+        .theme-toggle {
+            background: rgba(255,255,255,0.2);
+            border: 2px solid rgba(255,255,255,0.3);
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 50px;
+            cursor: pointer;
+            font-size: 1.2rem;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(10px);
+        }
+
+        .theme-toggle:hover {
+            background: rgba(255,255,255,0.3);
+            transform: scale(1.05);
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+
+        .section-selector {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 2rem;
+            overflow-x: auto;
+            padding: 1rem 0;
+            animation: fadeIn 0.8s ease;
+        }
+
+        .section-chip {
+            background: var(--surface-light);
+            border: 2px solid var(--primary-color);
+            color: var(--text-primary-light);
+            padding: 0.75rem 1.5rem;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            white-space: nowrap;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-weight: 500;
+        }
+
+        body.dark-mode .section-chip {
+            background: var(--surface-dark);
+            color: var(--text-primary-dark);
+        }
+
+        .section-chip:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(46, 125, 50, 0.3);
+        }
+
+        .section-chip.active {
+            background: var(--primary-color);
+            color: white;
+            transform: scale(1.05);
+        }
+
+        .content-section {
+            display: none;
+            animation: slideUp 0.5s ease;
+        }
+
+        .content-section.active {
+            display: block;
+        }
+
+        .section-title {
+            font-size: 2rem;
+            color: var(--primary-color);
+            margin-bottom: 2rem;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            padding-bottom: 1rem;
+            border-bottom: 3px solid var(--primary-color);
+        }
+
+        body.dark-mode .section-title {
+            color: var(--primary-light);
+        }
+
+        .card {
+            background: var(--surface-light);
+            border-radius: 16px;
+            padding: 1.5rem;
+            margin-bottom: 2rem;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: all 0.3s ease;
+            border-left: 4px solid var(--primary-color);
+        }
+
+        body.dark-mode .card {
+            background: var(--surface-dark);
+            box-shadow: 0 8px 16px rgba(0,0,0,0.3);
+        }
+
+        .card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 16px rgba(0,0,0,0.2);
+        }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            margin-bottom: 1rem;
+        }
+
+        .card-icon {
+            font-size: 1.5rem;
+            color: var(--primary-color);
+        }
+
+        .card-title {
+            font-size: 1.3rem;
+            font-weight: 600;
+            color: var(--text-primary-light);
+        }
+
+        body.dark-mode .card-title {
+            color: var(--text-primary-dark);
+        }
+
+        .card-content {
+            color: var(--text-secondary-light);
+            line-height: 1.8;
+        }
+
+        .api-card {
+            background: linear-gradient(135deg, #f8f9fa, #e9ecef);
+            border-left: 4px solid var(--success-color);
+        }
+
+        body.dark-mode .api-card {
+            background: linear-gradient(135deg, #2d3748, #1a202c);
+        }
+
+        .code-block {
+            background: #2d3748;
+            color: #e2e8f0;
+            padding: 1rem;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            margin: 1rem 0;
+            overflow-x: auto;
+            border-left: 4px solid var(--primary-color);
+        }
+
+        .calculation-card {
+            border-left: 4px solid var(--info-color);
+        }
+
+        .warning-card {
+            background: linear-gradient(135deg, #fff3cd, #ffeaa7);
+            border-left: 4px solid var(--warning-color);
+        }
+
+        body.dark-mode .warning-card {
+            background: linear-gradient(135deg, #856404, #6d5d00);
+        }
+
+        .warning-card .card-title {
+            color: var(--warning-color);
+        }
+
+        .warning-card .card-content {
+            color: #856404;
+        }
+
+        body.dark-mode .warning-card .card-content {
+            color: #ffeaa7;
+        }
+
+        .formula-card {
+            background: linear-gradient(135deg, #e3f2fd, #bbdefb);
+            border-left: 4px solid var(--info-color);
+        }
+
+        body.dark-mode .formula-card {
+            background: linear-gradient(135deg, #1565c0, #0d47a1);
+        }
+
+        .formula-card .card-title {
+            color: var(--info-color);
+        }
+
+        .formula-block {
+            background: #1976d2;
+            color: white;
+            padding: 1rem;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            margin: 1rem 0;
+            overflow-x: auto;
+            line-height: 1.6;
+        }
+
+        .list-item {
+            padding: 0.5rem 0;
+            border-bottom: 1px solid rgba(0,0,0,0.1);
+        }
+
+        body.dark-mode .list-item {
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+
+        .list-item:last-child {
+            border-bottom: none;
+        }
+
+        .list-item::before {
+            content: "•";
+            color: var(--primary-color);
+            font-weight: bold;
+            margin-right: 0.5rem;
+        }
+
+        @keyframes slideDown {
+            from {
+                transform: translateY(-100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        @keyframes slideUp {
+            from {
+                transform: translateY(30px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+            to {
+                opacity: 1;
+            }
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                transform: scale(1);
+            }
+            50% {
+                transform: scale(1.1);
+            }
+        }
+
+        @media (max-width: 768px) {
+            .header h1 {
+                font-size: 1.8rem;
+            }
+            
+            .header-icon {
+                font-size: 2rem;
+            }
+            
+            .section-selector {
+                flex-wrap: wrap;
+            }
+            
+            .container {
+                padding: 1rem;
+            }
+            
+            .card {
+                padding: 1rem;
+            }
+        }
+
+        .scroll-to-top {
+            position: fixed;
+            bottom: 2rem;
+            right: 2rem;
+            background: var(--primary-color);
+            color: white;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            opacity: 0;
+            visibility: hidden;
+            transition: all 0.3s ease;
+            z-index: 999;
+        }
+
+        .scroll-to-top.visible {
+            opacity: 1;
+            visibility: visible;
+        }
+
+        .scroll-to-top:hover {
+            background: var(--primary-dark);
+            transform: scale(1.1);
+        }
+    </style>
+</head>
+<body>
+    <header class="header">
+        <div class="header-content">
+            <h1>
+                <i class="fas fa-inventory header-icon"></i>
+                Documentation Technique GSV API
+            </h1>
+            <button class="theme-toggle" onclick="toggleTheme()">
+                <i class="fas fa-moon" id="theme-icon"></i>
+            </button>
+        </div>
+    </header>
+
+    <div class="container">
+        <div class="section-selector">
+            <div class="section-chip active" onclick="showSection(0)">
+                <i class="fas fa-dashboard"></i>
+                Vue d'ensemble
+            </div>
+            <div class="section-chip" onclick="showSection(1)">
+                <i class="fas fa-api"></i>
+                API Routes
+            </div>
+            <div class="section-chip" onclick="showSection(2)">
+                <i class="fas fa-calculator"></i>
+                Calculs Stocks
+            </div>
+            <div class="section-chip" onclick="showSection(3)">
+                <i class="fas fa-database"></i>
+                Base de Données
+            </div>
+            <div class="section-chip" onclick="showSection(4)">
+                <i class="fas fa-sync"></i>
+                Multi-Post
+            </div>
+        </div>
+
+        <div id="section-0" class="content-section active">
+            <h2 class="section-title">
+                <i class="fas fa-info-circle"></i>
+                Vue d'ensemble du projet
+            </h2>
+            
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-architecture card-icon"></i>
+                    <h3 class="card-title">Architecture Générale</h3>
+                </div>
+                <div class="card-content">
+                    API Laravel 12 avec PHP 8.2 pour la gestion complète de stocks et ventes avec système multi-post intégré.
+                    Cette solution offre une plateforme robuste pour la gestion des inventaires, des ventes et de la synchronisation multi-magasin.
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-code card-icon"></i>
+                    <h3 class="card-title">Technologies Principales</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">Laravel 12.0 Framework</div>
+                    <div class="list-item">PHP 8.2</div>
+                    <div class="list-item">Laravel Sanctum (Authentification)</div>
+                    <div class="list-item">Spatie Permissions (Gestion des droits)</div>
+                    <div class="list-item">MySQL Database</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-star card-icon"></i>
+                    <h3 class="card-title">Fonctionnalités Clés</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">Gestion des produits et catégories</div>
+                    <div class="list-item">Suivi des mouvements de stock</div>
+                    <div class="list-item">Inventaires automatiques</div>
+                    <div class="list-item">Facturation et ventes</div>
+                    <div class="list-item">Synchronisation multi-post</div>
+                    <div class="list-item">Audit et permissions</div>
+                </div>
+            </div>
+        </div>
+
+        <div id="section-1" class="content-section">
+            <h2 class="section-title">
+                <i class="fas fa-route"></i>
+                Routes API
+            </h2>
+            
+            <div class="card api-card">
+                <div class="card-header">
+                    <i class="fas fa-lock card-icon"></i>
+                    <h3 class="card-title">Authentification</h3>
+                </div>
+                <div class="card-content">
+                    <div class="code-block">
+POST /api/auth/login
+POST /api/auth/logout
+GET /api/auth/get-user-data
+                    </div>
+                </div>
+            </div>
+
+            <div class="card api-card">
+                <div class="card-header">
+                    <i class="fas fa-user-shield card-icon"></i>
+                    <h3 class="card-title">Administration (/api/admin/*)</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">Produits: CRUD, import, alertes</div>
+                    <div class="list-item">Ventes: commandes, factures</div>
+                    <div class="list-item">Stocks: mouvements, ajustements</div>
+                    <div class="list-item">Inventaires: sessions, détails</div>
+                    <div class="list-item">Utilisateurs: rôles, permissions</div>
+                </div>
+            </div>
+
+            <div class="card api-card">
+                <div class="card-header">
+                    <i class="fas fa-sync card-icon"></i>
+                    <h3 class="card-title">Synchronisation</h3>
+                </div>
+                <div class="card-content">
+                    <div class="code-block">
+POST /api/synchron-to-server
+POST /api/synchron-from-server
+POST /api/mark-data-as-synced
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="section-2" class="content-section">
+            <h2 class="section-title">
+                <i class="fas fa-calculator"></i>
+                Logique de Calcul des Stocks
+            </h2>
+            
+            <div class="card calculation-card">
+                <div class="card-header">
+                    <i class="fas fa-trending-up card-icon"></i>
+                    <h3 class="card-title">Mouvements de Stock</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">Entrées: stock += quantité</div>
+                    <div class="list-item">Sorties: stock -= quantité</div>
+                    <div class="list-item">Valeur unitaire: prix achat (entrée) / prix vente (sortie)</div>
+                </div>
+            </div>
+
+            <div class="card calculation-card">
+                <div class="card-header">
+                    <i class="fas fa-inventory card-icon"></i>
+                    <h3 class="card-title">Inventaires</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">Stock système = stock initial + entrées - sorties + ajustements</div>
+                    <div class="list-item">Écart = stock physique - stock système</div>
+                </div>
+            </div>
+
+            <div class="card warning-card">
+                <div class="card-header">
+                    <i class="fas fa-exclamation-triangle card-icon"></i>
+                    <h3 class="card-title">⚠️ Problèmes Identifiés</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">Double mise à jour du stock</div>
+                    <div class="list-item">Calcul écart incorrect (0 - stock au lieu de physique - système)</div>
+                    <div class="list-item">Valeur unitaire incohérente</div>
+                </div>
+            </div>
+
+            <div class="card formula-card">
+                <div class="card-header">
+                    <i class="fas fa-functions card-icon"></i>
+                    <h3 class="card-title">Formules Correctes</h3>
+                </div>
+                <div class="card-content">
+                    <div class="formula-block">
+stock_final = stock_initial + total_entrées - total_sorties + total_ajustements
+écart = stock_physique - stock_système
+valeur_stock = stock_quantité × prix_unitaire
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="section-3" class="content-section">
+            <h2 class="section-title">
+                <i class="fas fa-database"></i>
+                Base de Données
+            </h2>
+            
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-table card-icon"></i>
+                    <h3 class="card-title">Tables Principales</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">users, roles, permissions</div>
+                    <div class="list-item">produits, familles, catégories</div>
+                    <div class="list-item">clients, supplyers</div>
+                    <div class="list-item">sales, sale_details, invoices</div>
+                    <div class="list-item">mouvements, stock_adjustments</div>
+                    <div class="list-item">inventaires, inventaire_details</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-sync card-icon"></i>
+                    <h3 class="card-title">Champs de Synchronisation</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">synced (boolean)</div>
+                    <div class="list-item">last_sync_time (timestamp)</div>
+                    <div class="list-item">saved_code (identifiant unique)</div>
+                </div>
+            </div>
+        </div>
+
+        <div id="section-4" class="content-section">
+            <h2 class="section-title">
+                <i class="fas fa-sync-alt"></i>
+                Système Multi-Post
+            </h2>
+            
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-cloud-sync card-icon"></i>
+                    <h3 class="card-title">Architecture de Sync</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">Jobs: SynchAllTablesJob</div>
+                    <div class="list-item">Traits: SynchroTableDataIfIsConnectedTraitApi</div>
+                    <div class="list-item">Sécurité: API_SECRET_KEY</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-sync card-icon"></i>
+                    <h3 class="card-title">Processus</h3>
+                </div>
+                <div class="card-content">
+                    <div class="list-item">1. Upload: Envoi données non synchronisées</div>
+                    <div class="list-item">2. Download: Récupération nouvelles données</div>
+                    <div class="list-item">3. Marquage: Confirmation synchronisation</div>
+                    <div class="list-item">4. Automatisation: Job quotidien</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="scroll-to-top" onclick="scrollToTop()">
+        <i class="fas fa-arrow-up"></i>
+    </div>
+
+    <script>
+        // Theme management
+        function initTheme() {
+            const savedTheme = localStorage.getItem('theme');
+            const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+            
+            if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+                document.body.classList.add('dark-mode');
+                document.getElementById('theme-icon').className = 'fas fa-sun';
+            }
+        }
+
+        function toggleTheme() {
+            const body = document.body;
+            const icon = document.getElementById('theme-icon');
+            
+            body.classList.toggle('dark-mode');
+            
+            if (body.classList.contains('dark-mode')) {
+                icon.className = 'fas fa-sun';
+                localStorage.setItem('theme', 'dark');
+            } else {
+                icon.className = 'fas fa-moon';
+                localStorage.setItem('theme', 'light');
+            }
+        }
+
+        // Section management
+        function showSection(sectionIndex) {
+            // Hide all sections
+            document.querySelectorAll('.content-section').forEach(section => {
+                section.classList.remove('active');
+            });
+            
+            // Remove active class from all chips
+            document.querySelectorAll('.section-chip').forEach(chip => {
+                chip.classList.remove('active');
+            });
+            
+            // Show selected section
+            document.getElementById(`section-${sectionIndex}`).classList.add('active');
+            
+            // Add active class to selected chip
+            document.querySelectorAll('.section-chip')[sectionIndex].classList.add('active');
+            
+            // Scroll to top
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        // Scroll to top functionality
+        function scrollToTop() {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        // Show/hide scroll to top button
+        window.addEventListener('scroll', function() {
+            const scrollButton = document.querySelector('.scroll-to-top');
+            if (window.pageYOffset > 300) {
+                scrollButton.classList.add('visible');
+            } else {
+                scrollButton.classList.remove('visible');
+            }
+        });
+
+        // Smooth scroll for anchor links
+        document.addEventListener('DOMContentLoaded', function() {
+            initTheme();
+            
+            // Add smooth scrolling to all links
+            document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+                anchor.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    const target = document.querySelector(this.getAttribute('href'));
+                    if (target) {
+                        target.scrollIntoView({ behavior: 'smooth' });
+                    }
+                });
+            });
+            
+            // Add entrance animations
+            const observerOptions = {
+                threshold: 0.1,
+                rootMargin: '0px 0px -50px 0px'
+            };
+            
+            const observer = new IntersectionObserver(function(entries) {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        entry.target.style.animation = 'slideUp 0.5s ease forwards';
+                    }
+                });
+            }, observerOptions);
+            
+            document.querySelectorAll('.card').forEach(card => {
+                observer.observe(card);
+            });
+        });
+
+        // Keyboard navigation
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                scrollToTop();
+            }
+            
+            // Ctrl/Cmd + K for theme toggle
+            if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+                e.preventDefault();
+                toggleTheme();
+            }
+            
+            // Number keys for section navigation
+            if (e.key >= '1' && e.key <= '5') {
+                const sectionIndex = parseInt(e.key) - 1;
+                showSection(sectionIndex);
+            }
+        });
+
+        // Add hover effects to cards
+        document.querySelectorAll('.card').forEach(card => {
+            card.addEventListener('mouseenter', function() {
+                this.style.transform = 'translateY(-8px) scale(1.02)';
+            });
+            
+            card.addEventListener('mouseleave', function() {
+                this.style.transform = 'translateY(-4px) scale(1)';
+            });
+        });
+    </script>
+</body>
+</html>
