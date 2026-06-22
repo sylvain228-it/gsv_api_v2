@@ -22,6 +22,9 @@ use Exception;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 
 trait SynchroTableDataIfIsConnectedTraitApi
 {
@@ -83,11 +86,11 @@ trait SynchroTableDataIfIsConnectedTraitApi
                         foreach ($serverData as $item) {
                             $item['synced'] = 1; // mark as synced
                             $item = $this->resolveSyncRelations($tableClass, $item);
-                            $tableClass::updateOrCreate(['saved_code' => $item['saved_code']], $item);
-                            $ids[] = $item['id'];
+                            $result = $this->updateOrCreateWithTrashed($tableClass, $this->syncMatchAttributes($tableClass, $item), $item);
                             if ($item['is_deleted'] == 1) {
-                                $tableClass::whereIn('id', $ids)->where('is_deleted', 1)->delete();
+                                $result->delete();
                             }
+                            $ids[] = $result->id;
                         }
                         // mark server data as synced by sending request to server
                         try {
@@ -227,5 +230,67 @@ trait SynchroTableDataIfIsConnectedTraitApi
     protected function relationSavedCodeKey(string $relatedClass): string
     {
         return strtolower(class_basename($relatedClass)) . '_saved_code';
+    }
+
+    protected function syncMatchAttributes(string $model, array $item): array
+    {
+        if ($model === Role::class) {
+            if (!empty($item['saved_code'])) {
+                $existingBySavedCode = Role::where('saved_code', $item['saved_code'])->first();
+                if ($existingBySavedCode) {
+                    $duplicateByNaturalKey = Role::where('name', $item['name'] ?? null)
+                        ->where('guard_name', $item['guard_name'] ?? null)
+                        ->where('saved_code', '<>', $item['saved_code'])
+                        ->first();
+
+                    if ($duplicateByNaturalKey) {
+                        return array_filter([
+                            'name' => $item['name'] ?? null,
+                            'guard_name' => $item['guard_name'] ?? null,
+                        ], fn($value) => $value !== null);
+                    }
+
+                    return ['saved_code' => $item['saved_code']];
+                }
+            }
+
+            return array_filter([
+                'name' => $item['name'] ?? null,
+                'guard_name' => $item['guard_name'] ?? null,
+            ], fn($value) => $value !== null);
+        }
+
+        if ($model === Permission::class) {
+            if (!empty($item['saved_code']) && Permission::where('saved_code', $item['saved_code'])->exists()) {
+                return ['saved_code' => $item['saved_code']];
+            }
+
+            return array_filter([
+                'name' => $item['name'] ?? null,
+                'guard_name' => $item['guard_name'] ?? null,
+                'saved_code' => $item['saved_code'] ?? null,
+            ], fn($value) => $value !== null);
+        }
+
+        return array_filter(['saved_code' => $item['saved_code'] ?? null], fn($value) => $value !== null);
+    }
+
+    protected function updateOrCreateWithTrashed(string $model, array $attributes, array $values)
+    {
+        $attributes = array_filter($attributes, fn($value) => $value !== null);
+
+        if (empty($attributes)) {
+            return $model::create($values);
+        }
+
+        if (in_array(SoftDeletes::class, class_uses_recursive($model))) {
+            $instance = $model::withTrashed()->updateOrCreate($attributes, $values);
+            if (method_exists($instance, 'trashed') && !$instance->trashed() && isset($values['is_deleted']) && $values['is_deleted'] == 0) {
+                $instance->restore();
+            }
+            return $instance;
+        }
+
+        return $model::updateOrCreate($attributes, $values);
     }
 }

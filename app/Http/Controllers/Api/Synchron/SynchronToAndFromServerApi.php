@@ -45,7 +45,7 @@ class SynchronToAndFromServerApi extends Controller
             foreach ($data as $item) {
                 $item['synced'] = 1; // mark as synced
                 $item = $this->resolveSyncRelations($model, $item);
-                $result = $model::updateOrCreate(['saved_code' => $item['saved_code']], $item);
+                $result = $this->updateOrCreateWithTrashed($model, $this->syncMatchAttributes($model, $item), $item);
                 if ($result->is_deleted) {
                     $result->delete();
                 }
