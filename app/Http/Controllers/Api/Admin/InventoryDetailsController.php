@@ -17,23 +17,6 @@ use Illuminate\Support\Facades\Validator;
 class InventoryDetailsController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for InventaireDetail table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(InventaireDetail::class);
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            InventaireDetail::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index(int $inventaireId)
     {
         $user = User::find(Auth::id());

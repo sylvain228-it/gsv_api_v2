@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Inventaire;
 use App\Models\Mouvement;
 use App\Models\Produit;
 use App\Models\User;
@@ -16,23 +17,6 @@ use Illuminate\Support\Facades\Validator;
 class MouvementController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for Mouvement table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Mouvement::class);
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Mouvement::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index(Request $request)
     {
         $user = User::find(Auth::id());
@@ -290,7 +274,8 @@ class MouvementController extends Controller
         }
         $data = $validator->validated();
         $allowSymbols = ['+', '-'];
-        if ($data['type'] === "ajust" && !in_array(substr($data['quantity'], 0, 1), $allowSymbols)) {
+        $rawQuantity = $request->input('quantity');
+        if ($data['type'] === "ajust" && !in_array(substr((string) $rawQuantity, 0, 1), $allowSymbols)) {
             return response()->json([
                 'status' => 422,
                 'error' => 'Pour les ajustements, la quantité doit commencer par + ou -',
@@ -298,44 +283,51 @@ class MouvementController extends Controller
             ], 422);
         }
 
-        $produit = Produit::find($data['produit_id']);
-        if (!$produit) {
-            return response()->json([
-                'status' => 404,
-                'error' => 'Produit non trouvé',
-                'message' => 'Produit non trouvé',
-            ], 404);
-        }
-
-        if ($data['type'] === 'out' && $produit->stock < $data['quantity']) {
-            return response()->json([
-                'status' => 422,
-                'error' => 'Stock insuffisant',
-                'message' => 'Stock insuffisant',
-            ], 422);
-        }
-
         DB::beginTransaction();
 
         try {
+            $produit = Produit::where('id', $data['produit_id'])->lockForUpdate()->first();
+            if (!$produit) {
+                DB::rollBack();
+                return response()->json([
+                    'status' => 404,
+                    'error' => 'Produit non trouvé',
+                    'message' => 'Produit non trouvé',
+                ], 404);
+            }
+
+            if ($data['type'] === 'out' && $produit->stock < $data['quantity']) {
+                DB::rollBack();
+                return response()->json([
+                    'status' => 422,
+                    'error' => 'Stock insuffisant',
+                    'message' => 'Stock insuffisant',
+                ], 422);
+            }
+
+            $quantityForStock = $data['type'] === 'ajust' ? (string) $rawQuantity : $data['quantity'];
+            $oldStock = $produit->stock;
+            $newStock = $this->updateProductStock($produit->id, $data['type'], $quantityForStock);
+            $qtyToStore = $data['type'] === 'ajust'
+                ? abs((int) $rawQuantity)
+                : abs((int) $data['quantity']);
+
             $ref = $this->generateUniqueRefs(Mouvement::class, 'ref', 'MOU');
-            $prodStock = $data['type'] === "out" ? $produit->stock - $data['quantity'] : $produit->stock + $data['quantity'];
             Mouvement::create([
                 'saved_code'    => uniqid('mouv_'),
                 'user_id'        => $data['user_id'],
                 'produit_id'     => $data['produit_id'],
                 'type'           => $data['type'],
                 'ref'            => $ref,
-                'quantity'       => $data['quantity'],
+                'quantity'       => $qtyToStore,
                 'unit_price'   => $data['type'] == 'out' ? $produit->price : $produit->purchase_price,
-                'old_stock'      => $produit->stock,
-                'new_stock'      => $prodStock,
+                'old_stock'      => $oldStock,
+                'new_stock'      => $newStock,
                 'motif'          => $data['motif'],
                 'date' => $data['date'],
                 'synced'         => 0,
             ]);
 
-            $this->updateProductStock($produit->id, $data['type'], $data['quantity']);
             DB::commit();
 
             return response()->json([
@@ -381,7 +373,7 @@ class MouvementController extends Controller
             ], 500);
         }
     }
-    public function mouvementsByProductAfterOrEqualLastInventory(string $produit_id, string $date_inventaire)
+    public function mouvementsByProductAfterOrEqualLastInventory(string $produit_id, string $inventaireId)
     {
         $user = User::find(Auth::id());
         if (!$user->can('mouvements.view')) {
@@ -391,6 +383,15 @@ class MouvementController extends Controller
                 'message' => 'Unauthorized',
             ], 403);
         }
+
+        $inv = Inventaire::find($inventaireId);
+        if (!$inv) {
+            return response()->json([
+                'status' => 404,
+                'message' => 'Inventaire non trouvé.',
+            ], 404);
+        }
+        $date_inventaire = $inv->date;
 
         try {
             $mouv = Mouvement::where('is_deleted', 0)->where('produit_id', $produit_id)
@@ -411,8 +412,26 @@ class MouvementController extends Controller
             ], 500);
         }
     }
-    public function allMouvementsAfterOrEqualLastInventory(string $date_inventaire)
+    public function allMouvementsAfterOrEqualLastInventory(string $inventaireId)
     {
+        $user = User::find(Auth::id());
+        if (!$user || !$user->can('mouvements.view')) {
+            return response()->json([
+                'status' => 403,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
+
+        $inv = Inventaire::find($inventaireId);
+        if (!$inv) {
+            return response()->json([
+                'status' => 404,
+                'message' => 'Inventaire non trouvé.',
+            ], 404);
+        }
+        $date_inventaire = $inv->date;
+
         try {
             $mouv = Mouvement::where('is_deleted', 0)->where('date', '>=', $date_inventaire)
                 ->orderBy('date', 'desc')

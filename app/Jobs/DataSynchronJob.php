@@ -3,16 +3,29 @@
 namespace App\Jobs;
 
 use App\Traits\SynchroTableDataIfIsConnectedTraitApi;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Throwable;
 
-class DataSynchronJob implements ShouldQueue
+class DataSynchronJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable, SynchroTableDataIfIsConnectedTraitApi;
-    //  use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public const LOCK_PREFIX = 'sync-table-';
+
     protected $tableClass;
-    public $tries = 1000; // nombre de tentatives
-    public $backoff = 60; // attendre 60 sec entre les tentatives
+
+    public $tries = 5;
+
+    public $backoff = [10, 30, 60];
+
+    public int $uniqueFor = 600;
+
+    public int $timeout = 600;
+
+    public int $maxExceptions = 5;
 
     /**
      * Create a new job instance.
@@ -22,27 +35,64 @@ class DataSynchronJob implements ShouldQueue
         $this->tableClass = $tableClass;
     }
 
+    public function uniqueId(): string
+    {
+        return (string) $this->tableClass;
+    }
+
+    /**
+     * @return array<int, object>
+     */
+    public function middleware(): array
+    {
+        $key = self::LOCK_PREFIX.class_basename($this->tableClass);
+
+        return [
+            (new WithoutOverlapping($key))
+                ->releaseAfter(60)
+                ->expireAfter(600),
+        ];
+    }
+
     /**
      * Execute the job.
      */
     public function handle(): void
     {
-        if (!$this->checkInternetConnectivity()) {
+        if (! $this->checkInternetConnectivity()) {
+            if ($this->attempts() >= $this->tries) {
+                $this->fail(new \RuntimeException('No internet connectivity after max attempts'));
+
+                return;
+            }
             $this->release(60);
+
             return;
         }
-        $this->getDataFromServer($this->tableClass);
-        usleep(100000); // pause de 100ms pour éviter les conflits de synchronisation
-        $this->sendDataToSynchron($this->tableClass);
+
+        try {
+            $this->getDataFromServer($this->tableClass);
+            usleep(100000);
+            $this->sendDataToSynchron($this->tableClass);
+        } catch (Throwable $e) {
+            if ($this->isDatabaseLocked($e)) {
+                if ($this->attempts() >= $this->tries) {
+                    throw $e;
+                }
+                $this->release(30);
+
+                return;
+            }
+
+            throw $e;
+        }
     }
 
-    public function checkInternetConnectivity()
+    private function isDatabaseLocked(Throwable $e): bool
     {
-        $connected = @fsockopen("www.google.com", 80);
-        if ($connected) {
-            fclose($connected);
-            return true;
-        }
-        return false;
+        $message = $e->getMessage();
+
+        return str_contains($message, 'database is locked')
+            || str_contains($message, 'General error: 5');
     }
 }

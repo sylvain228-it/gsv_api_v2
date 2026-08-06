@@ -42,7 +42,7 @@ class User extends Authenticatable
      * @var list<string>
      */
     protected $hidden = [
-        // 'password',
+        'password',
         'remember_token',
     ];
 
@@ -55,7 +55,8 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
-            // 'password' => 'hashed',
+            // No 'hashed' cast: passwords are Hash::make'd in controllers,
+            // and sync must store already-bcrypt values without re-hashing.
         ];
     }
     public function invoices()

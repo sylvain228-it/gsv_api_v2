@@ -11,6 +11,7 @@ use App\Models\Sale;
 use App\Models\SaleDetail;
 use App\Models\User;
 use App\Traits\ApiAppUtilityTrait;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -19,23 +20,6 @@ use Illuminate\Support\Facades\Log;
 class InvoiceController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for Invoice table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            $this->synchSalesAndInvoices();
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Invoice::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index(Request $request)
     {
         $user = User::find(Auth::id());
@@ -68,9 +52,19 @@ class InvoiceController extends Controller
             $searchResultCount = $invoiceCount;
             $invoices = Invoice::where('is_deleted', 0)->orderByDesc('id')->paginate($rowPerPage);
         } else if ($dateR != null && $query == null) {
-            $invoicesQuery = Invoice::where('is_deleted', 0)
-                ->whereBetween('date', [$dateR['start_date'], $dateR['end_date']])
-                ->orderByDesc('id');
+            if (isset($dateR['start_date']) && isset($dateR['end_date'])) {
+                $invoicesQuery = Invoice::where('is_deleted', 0)
+                    ->whereBetween('date', [$dateR['start_date'], $dateR['end_date']])
+                    ->orderByDesc('id');
+            } else if (isset($dateR['start_date']) && !isset($dateR['end_date'])) {
+                $invoicesQuery = Invoice::where('is_deleted', 0)
+                    ->whereDate('date', '>=', $dateR['start_date'])
+                    ->orderByDesc('id');
+            } else if (!isset($dateR['start_date']) && isset($dateR['end_date'])) {
+                $invoicesQuery = Invoice::where('is_deleted', 0)
+                    ->whereDate('date', '<=', $dateR['end_date'])
+                    ->orderByDesc('id');
+            }
             $searchResultCount = $invoicesQuery->count();
             $invoices = $invoicesQuery->paginate($rowPerPage);
             $totalRevenu = $invoicesQuery->where('sale_id', '!=', null)->sum('paid');
@@ -160,6 +154,15 @@ class InvoiceController extends Controller
     }
     public function show(string $id)
     {
+        $user = User::find(Auth::id());
+        if (!$user || !$user->can('invoices.view')) {
+            return response()->json([
+                'status' => 403,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
+
         $invoice = Invoice::where('is_deleted', 0)->with(['user', 'client', 'details.produit', 'sale'])->where('id', $id)->first();
 
         if (!$invoice) {
@@ -183,6 +186,15 @@ class InvoiceController extends Controller
     // by sale id
     public function getInvoiceBySaleId(int $sale_id)
     {
+        $user = User::find(Auth::id());
+        if (!$user || !$user->can('invoices.view')) {
+            return response()->json([
+                'status' => 403,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
+
         $invoice = Invoice::where('is_deleted', 0)->with(['user', 'client', 'details.produit', 'sale'])->where('sale_id', $sale_id)->orderByDesc('created_at')->first();
         return response()->json([
             'status' => 200,
@@ -207,94 +219,93 @@ class InvoiceController extends Controller
         $invoiceData = json_decode($request->invoice, true);
         $saleData    = json_decode($request->sale, true);
 
-        DB::beginTransaction();
-
         $oldSale = Sale::where('ref', $saleData['ref'])->where('balance', '>', 0)->first();
-        if (!$oldSale) {
+        if (! $oldSale) {
             return response()->json([
                 'status' => 404,
                 'success' => false,
                 'message' => 'Vente non trouvée',
             ], 404);
         }
+
+        if ($oldSale->total_amount == $oldSale->paid) {
+            return response()->json([
+                'status' => 400,
+                'success' => false,
+                'message' => 'La vente est déjà réglée, impossible de créer une facture',
+            ], 400);
+        }
+
         try {
-            if ($oldSale->total_amount == $oldSale->paid) {
-                return response()->json([
-                    'status' => 400,
-                    'success' => false,
-                    'message' => 'La vente est déjà réglée, impossible de créer une facture',
-                ], 400);
-            }
-            /** ==========================
-             * 1. Création de la facture
-             * ========================== */
-            $invoiceNumber = $this->generateUniqueRefs(Invoice::class, 'invoice_number', 'FAC');
+            $result = DB::transaction(function () use ($invoiceData, $saleData, $oldSale) {
+                $invoiceNumber = $this->generateUniqueRefs(Invoice::class, 'invoice_number', 'FAC');
 
-            $invoice = Invoice::create([
-                'saved_code'     => uniqid('invo_'),
-                'sale_id'        => $oldSale->id,
-                'client_id'      => $invoiceData['client_id'],
-                'user_id'        => Auth::id(),
-                'invoice_number' => $invoiceNumber,
-                'discount'       => $invoiceData['discount'],
-                'other_fees'     => $invoiceData['other_fees'] ?? 0,
-                'other_fees_description'     => $invoiceData['other_fees_description'] ?? null,
-                'date'           => $invoiceData['date'],
-                'due_date'       => $invoiceData['due_date'],
-                'subtotal'       => $invoiceData['subtotal'],
-                'tax'            => $invoiceData['tax'],
-                'total'          => $invoiceData['total'],
-                'paid'           => $invoiceData['paid'],
-                'total_paid'      => $invoiceData['total_paid'],
-                'balance'        => $invoiceData['balance'],
-                'pay_type'       => $invoiceData['pay_type'],
-                'type'           => $invoiceData['type'],
-                'synced'         => 0,
-            ]);
-
-            /** ==========================
-             * 2. Mise à jour de la vente
-             * ========================== */
-            $sale = Sale::where('ref', $saleData['ref'])->first();
-            $oldSaleUpdate = [
-                'pay_type'    => $oldSale->pay_type,
-                'pay_status'  => $oldSale->pay_status,
-                'status'      => $oldSale->status,
-                'paid'        => $oldSale->paid,
-                'balance'     => $oldSale->balance,
-                'synced'      => 0,
-            ];
-            $newSaleUpdate = [
-                'pay_type'    => $saleData['pay_type'],
-                'pay_status'  => $saleData['pay_status'],
-                'status'      => $saleData['status'],
-                'paid'        => $saleData['paid'],
-                'balance'     => $saleData['balance'],
-                'synced'      => 0,
-            ];
-            $sale->update($newSaleUpdate);
-
-            //  * 3. Récupération des détails de vente
-            $details = SaleDetail::where('sale_id', $oldSale->id)->get();
-
-            //  * 4. Création des détails de facture
-            foreach ($details as $detail) {
-                InvoiceDetail::create([
-                    'saved_code'  => uniqid('inved_'),
-                    'invoice_id'  => $invoice->id,
-                    'produit_id'  => $detail->produit_id,
-                    'unit'        => $detail->unit,
-                    'quantity'    => $detail->quantity,
-                    'unit_price'  => $detail->unit_price,
-                    'discount'    => $detail->discount,
-                    'total'       => $detail->total_price,
-                    'synced'      => 0,
+                $invoice = Invoice::create([
+                    'saved_code'     => uniqid('invo_'),
+                    'sale_id'        => $oldSale->id,
+                    'client_id'      => $invoiceData['client_id'],
+                    'user_id'        => Auth::id(),
+                    'invoice_number' => $invoiceNumber,
+                    'discount'       => $invoiceData['discount'],
+                    'other_fees'     => $invoiceData['other_fees'] ?? 0,
+                    'other_fees_description'     => $invoiceData['other_fees_description'] ?? null,
+                    'date'           => $invoiceData['date'],
+                    'due_date'       => $invoiceData['due_date'],
+                    'subtotal'       => $invoiceData['subtotal'],
+                    'tax'            => $invoiceData['tax'],
+                    'total'          => $invoiceData['total'],
+                    'paid'           => $invoiceData['paid'],
+                    'total_paid'      => $invoiceData['total_paid'],
+                    'balance'        => $invoiceData['balance'],
+                    'pay_type'       => $invoiceData['pay_type'],
+                    'type'           => $invoiceData['type'],
+                    'synced'         => 0,
                 ]);
-            }
 
-            DB::commit();
-            $invoice = Invoice::with(['details.produit', 'client'])->where('invoice_number', $invoiceNumber)->first();
-            // log Audit for invoice creation
+                $sale = Sale::where('ref', $saleData['ref'])->first();
+                $oldSaleUpdate = [
+                    'pay_type'    => $oldSale->pay_type,
+                    'pay_status'  => $oldSale->pay_status,
+                    'status'      => $oldSale->status,
+                    'paid'        => $oldSale->paid,
+                    'balance'     => $oldSale->balance,
+                    'synced'      => 0,
+                ];
+                $newSaleUpdate = [
+                    'pay_type'    => $saleData['pay_type'],
+                    'pay_status'  => $saleData['pay_status'],
+                    'status'      => $saleData['status'],
+                    'paid'        => $saleData['paid'],
+                    'balance'     => $saleData['balance'],
+                    'synced'      => 0,
+                ];
+                $sale->update($newSaleUpdate);
+
+                $details = SaleDetail::where('sale_id', $oldSale->id)->get();
+
+                foreach ($details as $detail) {
+                    InvoiceDetail::create([
+                        'saved_code'  => uniqid('invd_'),
+                        'invoice_id'  => $invoice->id,
+                        'produit_id'  => $detail->produit_id,
+                        'unit'        => $detail->unit,
+                        'quantity'    => $detail->quantity,
+                        'unit_price'  => $detail->unit_price,
+                        'discount'    => $detail->discount,
+                        'total'       => $detail->total_price,
+                        'synced'      => 0,
+                    ]);
+                }
+
+                return [
+                    'invoiceNumber' => $invoiceNumber,
+                    'sale' => $sale,
+                    'oldSaleUpdate' => $oldSaleUpdate,
+                    'newSaleUpdate' => $newSaleUpdate,
+                ];
+            });
+
+            $invoice = Invoice::with(['details.produit', 'client'])->where('invoice_number', $result['invoiceNumber'])->first();
             \App\Jobs\LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
@@ -305,25 +316,28 @@ class InvoiceController extends Controller
                 request()->url(),
                 request()->method(),
             );
-            $sale->load('details');
+            $result['sale']->load('details');
             \App\Jobs\LogAuditJob::dispatch(
                 Auth::id(),
                 'update',
                 Sale::class,
-                $sale->id,
-                $oldSaleUpdate,
-                $newSaleUpdate,
+                $result['sale']->id,
+                $result['oldSaleUpdate'],
+                $result['newSaleUpdate'],
                 request()->url(),
                 request()->method(),
             );
+
+            $this->synchSalesAndInvoices();
+
             return response()->json([
                 'status' => 201,
                 'success' => true,
                 'invoice' => $invoice,
             ], 201);
         } catch (\Throwable $e) {
-            DB::rollBack();
             Log::error('Error creating invoice: ' . $e->getMessage(), ['stack' => $e->getTraceAsString()]);
+
             return response()->json([
                 'status' => 500,
                 'success' => false,
@@ -353,149 +367,137 @@ class InvoiceController extends Controller
         ]);
 
 
-        DB::beginTransaction();
         try {
-            $saleData   = json_decode($request->sale, true);
-            $invoiceData = json_decode($request->invoice, true);
-            $cartItems  = json_decode($request->cart_contents, true);
-            $saleRef = $this->generateUniqueRefs(Sale::class, 'ref', 'VEN');
-            $invoiceNumber = $this->generateUniqueRefs(Invoice::class, 'invoice_number', 'FAC');
+            $result = DB::transaction(function () use ($request) {
+                $saleData   = json_decode($request->sale, true);
+                $invoiceData = json_decode($request->invoice, true);
+                $cartItems  = json_decode($request->cart_contents, true);
+                $saleRef = $this->generateUniqueRefs(Sale::class, 'ref', 'VEN');
+                $invoiceNumber = $this->generateUniqueRefs(Invoice::class, 'invoice_number', 'FAC');
 
-            /** ======================
-             * 1. Création de la vente
-             * ====================== */
-
-            $sale = Sale::create([
-                'saved_code'   => uniqid('sale_'),
-                'client_id'    => $saleData['client_id'],
-                'discount'     => $saleData['discount'],
-                'other_fees'     => $saleData['other_fees'] ?? 0,
-                'other_fees_description'     => $saleData['other_fees_description'] ?? null,
-                'date'         => $saleData['date'],
-                'due_date'     => $saleData['due_date'],
-                'subtotal'     => $saleData['subtotal'],
-                'tax'          => $saleData['tax'],
-                'total_amount' => $saleData['total_amount'],
-                'pay_type'     => $saleData['pay_type'],
-                'pay_status'   => $saleData['pay_status'],
-                'status'       => $saleData['status'],
-                'ref'          => $saleRef,
-                'paid'         => $saleData['paid'],
-                'balance'      => $saleData['balance'],
-                'user_id'      => Auth::id(),
-                'synced'       => 0,
-            ]);
-
-
-            /** ======================
-             * 2. Création de la facture
-             * ====================== */
-            $invoice = Invoice::create([
-                'saved_code'     => uniqid('invo_'),
-                'sale_id'        => $sale->id,
-                'client_id'      => $invoiceData['client_id'],
-                'user_id'        => Auth::id(),
-                'invoice_number' => $invoiceNumber,
-                'discount'       => $invoiceData['discount'],
-                'other_fees'     => $invoiceData['other_fees'] ?? 0,
-                'other_fees_description'     => $invoiceData['other_fees_description'] ?? null,
-                'date'           => $invoiceData['date'],
-                'due_date'       => $invoiceData['due_date'],
-                'subtotal'       => $invoiceData['subtotal'],
-                'tax'            => $invoiceData['tax'],
-                'total'          => $invoiceData['total'],
-                'paid'           => $invoiceData['paid'],
-                'total_paid'     => $invoiceData['total_paid'],
-                'balance'        => $invoiceData['balance'],
-                'pay_type'       => $invoiceData['pay_type'],
-                'type'           => $invoiceData['type'],
-                'synced'         => 0,
-            ]);
-
-
-            /** =================================
-             * 3. Sale details + mouvements
-             * ================================= */
-            $mouvementsToCreate = [];
-            foreach ($cartItems as $item) {
-
-                $produit = Produit::find($item['produit']['id']);
-                if (!$produit) continue;
-                if ($produit->stock < $item['quantity']) {
-                    DB::rollBack();
-                    return response()->json([
-                        'status' => 422,
-                        'success' => false,
-                        'message' => "Stock insuffisant pour le produit {$produit->name}.",
-                    ], 422);
-                }
-                $totalPrice = ($item['price'] - $item['discount']) * $item['quantity'];
-                $prodId = $item['produit']['id'];
-                $prodUnit = $item['produit']['unit'];
-
-                SaleDetail::create([
-                    'saved_code'   => uniqid('sald_'),
-                    'sale_id'      => $sale->id,
-                    'produit_id'   => $prodId,
-                    'unit'         => $prodUnit,
-                    'quantity'     => $item['quantity'],
-                    'unit_price'   => $item['price'],
-                    'discount'     => $item['discount'] * $item['quantity'],
-                    'total_price'  => $totalPrice,
+                $sale = Sale::create([
+                    'saved_code'   => uniqid('sale_'),
+                    'client_id'    => $saleData['client_id'],
+                    'discount'     => $saleData['discount'],
+                    'other_fees'     => $saleData['other_fees'] ?? 0,
+                    'other_fees_description'     => $saleData['other_fees_description'] ?? null,
+                    'date'         => $saleData['date'],
+                    'due_date'     => $saleData['due_date'],
+                    'subtotal'     => $saleData['subtotal'],
+                    'tax'          => $saleData['tax'],
+                    'total_amount' => $saleData['total_amount'],
+                    'pay_type'     => $saleData['pay_type'],
+                    'pay_status'   => $saleData['pay_status'],
+                    'status'       => $saleData['status'],
+                    'ref'          => $saleRef,
+                    'paid'         => $saleData['paid'],
+                    'balance'      => $saleData['balance'],
+                    'user_id'      => Auth::id(),
                     'synced'       => 0,
                 ]);
-                $ref = $this->generateUniqueRefs(Mouvement::class, 'ref', 'MOU');
-                $mouvementsToCreate[] = Mouvement::create([
-                    'saved_code'     => uniqid('mouv_'),
+
+                $invoice = Invoice::create([
+                    'saved_code'     => uniqid('invo_'),
+                    'sale_id'        => $sale->id,
+                    'client_id'      => $invoiceData['client_id'],
                     'user_id'        => Auth::id(),
-                    'produit_id'     => $prodId,
-                    'type'           => 'out',
-                    'unit'          => $prodUnit,
-                    'quantity'       => $item['quantity'],
-                    'unit_price'   => $item['produit']['price'],
-                    'ref'            => $ref,
-                    'old_stock'      => $produit->stock,
-                    'new_stock'      => $produit->stock - $item['quantity'],
-                    'motif'          => "Vente directe : Commande N° {$sale->ref}",
-                    'date' => $sale->date,
+                    'invoice_number' => $invoiceNumber,
+                    'discount'       => $invoiceData['discount'],
+                    'other_fees'     => $invoiceData['other_fees'] ?? 0,
+                    'other_fees_description'     => $invoiceData['other_fees_description'] ?? null,
+                    'date'           => $invoiceData['date'],
+                    'due_date'       => $invoiceData['due_date'],
+                    'subtotal'       => $invoiceData['subtotal'],
+                    'tax'            => $invoiceData['tax'],
+                    'total'          => $invoiceData['total'],
+                    'paid'           => $invoiceData['paid'],
+                    'total_paid'     => $invoiceData['total_paid'],
+                    'balance'        => $invoiceData['balance'],
+                    'pay_type'       => $invoiceData['pay_type'],
+                    'type'           => $invoiceData['type'],
                     'synced'         => 0,
                 ]);
-                /** ======================
-                 * 4. Invoice details
-                 * ====================== */
-                InvoiceDetail::create([
-                    'saved_code'  => uniqid('inved_'),
-                    'invoice_id'  => $invoice->id,
-                    'produit_id'  => $prodId,
-                    'unit'        => $prodUnit,
-                    'quantity'    => $item['quantity'],
-                    'unit_price'  => $item['price'],
-                    'discount'    => $item['discount'] * $item['quantity'],
-                    'total'       => $totalPrice,
-                    'synced'      => 0,
-                ]);
-                $produit->stock -= $item['quantity'];
-                $produit->synced = 0;
-                $produit->update();
-            }
-            $mouvIds = array_map(function ($mouv) {
-                return $mouv->id;
-            }, $mouvementsToCreate);
-            // log Audit for mouvements
+
+                $mouvementsToCreate = [];
+                foreach ($cartItems as $item) {
+                    $produit = Produit::where('id', $item['produit']['id'])->lockForUpdate()->first();
+                    if (! $produit) {
+                        continue;
+                    }
+                    if ($produit->stock < $item['quantity']) {
+                        throw new HttpResponseException(response()->json([
+                            'status' => 422,
+                            'success' => false,
+                            'message' => "Stock insuffisant pour le produit {$produit->name}.",
+                        ], 422));
+                    }
+                    $totalPrice = ($item['price'] - $item['discount']) * $item['quantity'];
+                    $prodId = $item['produit']['id'];
+                    $prodUnit = $item['produit']['unit'];
+
+                    SaleDetail::create([
+                        'saved_code'   => uniqid('sald_'),
+                        'sale_id'      => $sale->id,
+                        'produit_id'   => $prodId,
+                        'unit'         => $prodUnit,
+                        'quantity'     => $item['quantity'],
+                        'unit_price'   => $item['price'],
+                        'discount'     => $item['discount'] * $item['quantity'],
+                        'total_price'  => $totalPrice,
+                        'synced'       => 0,
+                    ]);
+                    $ref = $this->generateUniqueRefs(Mouvement::class, 'ref', 'MOU');
+                    $oldStock = $produit->stock;
+                    $newStock = $this->updateProductStock($prodId, 'out', $item['quantity']);
+                    $mouvementsToCreate[] = Mouvement::create([
+                        'saved_code'     => uniqid('mouv_'),
+                        'user_id'        => Auth::id(),
+                        'produit_id'     => $prodId,
+                        'type'           => 'out',
+                        'unit'          => $prodUnit,
+                        'quantity'       => $item['quantity'],
+                        'unit_price'   => $item['produit']['price'],
+                        'ref'            => $ref,
+                        'old_stock'      => $oldStock,
+                        'new_stock'      => $newStock,
+                        'motif'          => "Vente directe : Commande N° {$sale->ref}",
+                        'date' => $sale->date,
+                        'synced'         => 0,
+                    ]);
+
+                    InvoiceDetail::create([
+                        'saved_code'  => uniqid('inved_'),
+                        'invoice_id'  => $invoice->id,
+                        'produit_id'  => $prodId,
+                        'unit'        => $prodUnit,
+                        'quantity'    => $item['quantity'],
+                        'unit_price'  => $item['price'],
+                        'discount'    => $item['discount'] * $item['quantity'],
+                        'total'       => $totalPrice,
+                        'synced'      => 0,
+                    ]);
+                }
+
+                return [
+                    'invoiceNumber' => $invoiceNumber,
+                    'sale' => $sale,
+                    'mouvementsToCreate' => $mouvementsToCreate,
+                ];
+            });
+
+            $mouvIds = array_map(fn($mouv) => $mouv->id, $result['mouvementsToCreate']);
             \App\Jobs\LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
                 Mouvement::class,
                 $mouvIds,
                 null,
-                $mouvementsToCreate,
+                $result['mouvementsToCreate'],
                 request()->url(),
                 request()->method(),
             );
 
-            DB::commit();
-            $invoice = Invoice::with(['details.produit', 'client'])->where('invoice_number', $invoiceNumber)->first();
-            // log Audit for direct sell
+            $invoice = Invoice::with(['details.produit', 'client'])->where('invoice_number', $result['invoiceNumber'])->first();
             \App\Jobs\LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
@@ -507,25 +509,28 @@ class InvoiceController extends Controller
                 request()->method(),
             );
 
-            $sale->load('details');
+            $result['sale']->load('details');
             \App\Jobs\LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
                 Sale::class,
-                $sale->id,
+                $result['sale']->id,
                 null,
-                $sale,
+                $result['sale'],
                 request()->url(),
                 request()->method(),
             );
+
+            $this->synchSalesAndInvoices();
+
             return response()->json([
                 'status' => 201,
                 'success' => true,
                 'invoice' => $invoice,
             ], 201);
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (\Throwable $e) {
-            DB::rollBack();
-
             return response()->json([
                 'status' => 500,
                 'success' => false,
@@ -697,13 +702,16 @@ class InvoiceController extends Controller
             /** =========================
              * 2. Reset invoice_details
              * ========================= */
+            $submittedProduitIds = [];
             foreach ($cartItems as $item) {
                 $totalPrice = ($item['price'] - $item['discount']) * $item['quantity'];
+                $produitId = $item['produit']['id'];
+                $submittedProduitIds[] = $produitId;
 
                 InvoiceDetail::updateOrCreate(
                     [
                         'invoice_id' => $invoice->id,
-                        'produit_id'  => $item['produit']['id'],
+                        'produit_id'  => $produitId,
                     ],
                     [
                         'saved_code'  => uniqid('inved_'),
@@ -713,9 +721,15 @@ class InvoiceController extends Controller
                         'discount'    => $item['discount'] * $item['quantity'],
                         'total'       => $totalPrice,
                         'synced'      => 0,
+                        'is_deleted'  => 0,
                     ]
                 );
             }
+
+            InvoiceDetail::where('invoice_id', $invoice->id)
+                ->where('is_deleted', 0)
+                ->whereNotIn('produit_id', $submittedProduitIds)
+                ->update(['is_deleted' => 1, 'synced' => 0]);
 
             DB::commit();
             $invoice = Invoice::with(['details.produit', 'client'])->find($invoice->id);
@@ -801,76 +815,71 @@ class InvoiceController extends Controller
     public function copyInvoiceProforma(string $id)
     {
         $oldInvoice = Invoice::with('details')->find($id);
-        if (!$oldInvoice) {
+        if (! $oldInvoice) {
             return response()->json([
                 'status' => 404,
                 'success' => false,
                 'message' => 'Proforma non trouvée',
             ], 404);
         }
-        DB::beginTransaction();
+
+        $user = User::find(Auth::id());
+        if (! $user->can('invoices.proforma.create')) {
+            return response()->json([
+                'status' => 403,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
 
         try {
+            $newInvoice = DB::transaction(function () use ($oldInvoice) {
+                $invoiceNumber = $this->generateUniqueRefs(Invoice::class, 'invoice_number', 'FAC');
 
-
-            $invoiceNumber = $this->generateUniqueRefs(Invoice::class, 'invoice_number', 'FAC');
-            $user = User::find(Auth::id());
-            if (!$user->can('invoices.proforma.create')) {
-                return response()->json([
-                    'status' => 403,
-                    'success' => false,
-                    'message' => 'Unauthorized',
-                ], 403);
-            }
-            /** =========================
-             * 1. Nouvelle proforma
-             * ========================= */
-            $newInvoice = Invoice::create([
-                'saved_code'     => uniqid('invo_'),
-                'invoice_number' => $invoiceNumber,
-                'date'           => now(),
-                'due_date'       => $oldInvoice->due_date,
-                'discount'       => $oldInvoice->discount,
-                'other_fees'     => $oldInvoice->other_fees ?? 0,
-                'other_fees_description'     => $oldInvoice->other_fees_description ?? null,
-                'client_id'      => $oldInvoice->client_id,
-                'user_id'        => Auth::id(),
-                'subtotal'       => $oldInvoice->subtotal,
-                'tax'            => $oldInvoice->tax,
-                'total'          => $oldInvoice->total,
-                'paid'           => 0,
-                'total_paid'     => 0,
-                'balance'        => $oldInvoice->total,
-                'pay_type'       => $oldInvoice->pay_type,
-                'pay_mod'        => $oldInvoice->pay_mod,
-                'requirement'       => $oldInvoice->requirement,
-                'delev_add'      => $oldInvoice->delev_add,
-                'delev_date'     => $oldInvoice->delev_date,
-                'type'           => 'proforma',
-                'synced'         => 0,
-            ]);
-
-
-
-            /** =========================
-             * 2. Copier les détails
-             * ========================= */
-            foreach ($oldInvoice->details as $detail) {
-                InvoiceDetail::create([
-                    'saved_code' => uniqid('inved_'),
-                    'invoice_id' => $newInvoice->id,
-                    'produit_id' => $detail->produit_id,
-                    'unit'       => $detail->unit,
-                    'quantity'   => $detail->quantity,
-                    'unit_price' => $detail->unit_price,
-                    'discount'   => $detail->discount,
-                    'total'      => $detail->total,
-                    'synced'     => 0,
+                $newInvoice = Invoice::create([
+                    'saved_code'     => uniqid('invo_'),
+                    'invoice_number' => $invoiceNumber,
+                    'date'           => now(),
+                    'due_date'       => $oldInvoice->due_date,
+                    'discount'       => $oldInvoice->discount,
+                    'other_fees'     => $oldInvoice->other_fees ?? 0,
+                    'other_fees_description'     => $oldInvoice->other_fees_description ?? null,
+                    'client_id'      => $oldInvoice->client_id,
+                    'user_id'        => Auth::id(),
+                    'subtotal'       => $oldInvoice->subtotal,
+                    'tax'            => $oldInvoice->tax,
+                    'total'          => $oldInvoice->total,
+                    'paid'           => 0,
+                    'total_paid'     => 0,
+                    'balance'        => $oldInvoice->total,
+                    'pay_type'       => $oldInvoice->pay_type,
+                    'pay_mod'        => $oldInvoice->pay_mod,
+                    'requirement'       => $oldInvoice->requirement,
+                    'delev_add'      => $oldInvoice->delev_add,
+                    'delev_date'     => $oldInvoice->delev_date,
+                    'type'           => 'proforma',
+                    'synced'         => 0,
                 ]);
-            }
-            $newInvoice->load('details');
 
-            // log Audit for invoice creation
+                foreach ($oldInvoice->details as $detail) {
+                    InvoiceDetail::create([
+                        'saved_code' => uniqid('inved_'),
+                        'invoice_id' => $newInvoice->id,
+                        'produit_id' => $detail->produit_id,
+                        'unit'       => $detail->unit,
+                        'quantity'   => $detail->quantity,
+                        'unit_price' => $detail->unit_price,
+                        'discount'   => $detail->discount,
+                        'total'      => $detail->total,
+                        'synced'     => 0,
+                    ]);
+                }
+
+                $newInvoice->load('details');
+
+                return $newInvoice;
+            });
+
             \App\Jobs\LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
@@ -882,15 +891,14 @@ class InvoiceController extends Controller
                 request()->method(),
             );
 
-            DB::commit();
             $invoice = Invoice::with(['details.produit', 'client'])->find($newInvoice->id);
+
             return response()->json([
                 'success' => true,
                 'invoice'    => $invoice,
                 'message' => 'Proforma copiée avec succès',
             ], 201);
         } catch (\Throwable $e) {
-            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'error'   => $e->getMessage(),
@@ -900,121 +908,128 @@ class InvoiceController extends Controller
 
     public function destroy(string $id)
     {
-        DB::beginTransaction();
+        $user = User::find(Auth::id());
+        $invoice = Invoice::where('is_deleted', 0)->find($id);
+
+        if (! $invoice) {
+            return response()->json([
+                'status' => 404,
+                'success' => false,
+                'message' => 'Proforma non trouvée ou ne peut pas être supprimée',
+            ], 404);
+        }
+
+        if ($invoice->type == 'proforma' && ! $user->can('invoices.proforma.delete')) {
+            return response()->json([
+                'status' => 403,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
+
+        if (! $user->can('invoices.delete')) {
+            return response()->json([
+                'status' => 403,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
 
         try {
-            $user = User::find(Auth::id());
-            $invoice = Invoice::where('is_deleted', 0)->find($id);
+            $invoice->load('details');
+            $invoiceForAudit = $invoice->replicate();
+            $invoiceForAudit->setRelations($invoice->getRelations());
 
-            if (!$invoice) {
-                return response()->json([
-                    'status' => 404,
-                    'success' => false,
-                    'message' => 'Proforma non trouvée ou ne peut pas être supprimée',
-                ], 404);
-            }
-            if ($invoice->type == 'proforma') {
-                if (!$user->can('invoices.proforma.delete')) {
-                    return response()->json([
-                        'status' => 403,
-                        'success' => false,
-                        'message' => 'Unauthorized',
-                    ], 403);
-                }
-            }
-
-            if (!$user->can('invoices.delete')) {
-                return response()->json([
-                    'status' => 403,
-                    'success' => false,
-                    'message' => 'Unauthorized',
-                ], 403);
-            }
-            /** =========================
-             * 1. Supprimer les détails
-             * ========================= */
-            $invDetails =   InvoiceDetail::where('invoice_id', $invoice->id)->get();
-            if ($invoice->type == 'direct' || $invoice->type == 'sale') {
-
-                //  create mouvment for each detail
+            $auditData = DB::transaction(function () use ($invoice) {
+                $invDetails = InvoiceDetail::where('invoice_id', $invoice->id)->get();
                 $mouv = [];
-                foreach ($invDetails as $detail) {
-                    $produit = Produit::find($detail->produit_id);
-                    if (!$produit) continue;
-                    $ref = $this->generateUniqueRefs(Mouvement::class, 'ref', 'MOU');
-                    $mouv[] = Mouvement::create([
-                        'saved_code'     => uniqid('mouv_'),
-                        'user_id'        => Auth::id(),
-                        'produit_id'     => $detail->produit_id,
-                        'type'           => 'in',
-                        'quantity'       => $detail->quantity,
-                        'unit_price'   => $detail->unit_price,
-                        'ref'            => $ref,
-                        'old_stock'      => $produit->stock,
-                        'new_stock'      => $produit->stock + $detail->quantity,
-                        'motif'          => "Annulation commande : N° {$invoice->invoice_number}",
-                        'date' => now(),
-                        'synced'         => 0,
-                    ]);
-                    // update product stock
-                    $produit->update([
-                        'stock' => $produit->stock + $detail->quantity,
-                        'synced' => 0,
-                    ]);
+                $saleForAudit = null;
+
+                if ($invoice->type == 'direct' || $invoice->type == 'sale') {
+                    foreach ($invDetails as $detail) {
+                        $produit = Produit::where('id', $detail->produit_id)->lockForUpdate()->first();
+                        if (! $produit) {
+                            continue;
+                        }
+                        $ref = $this->generateUniqueRefs(Mouvement::class, 'ref', 'MOU');
+                        $oldStock = $produit->stock;
+                        $newStock = $this->updateProductStock($detail->produit_id, 'in', $detail->quantity);
+                        $mouv[] = Mouvement::create([
+                            'saved_code'     => uniqid('mouv_'),
+                            'user_id'        => Auth::id(),
+                            'produit_id'     => $detail->produit_id,
+                            'type'           => 'in',
+                            'quantity'       => $detail->quantity,
+                            'unit_price'   => $detail->unit_price,
+                            'ref'            => $ref,
+                            'old_stock'      => $oldStock,
+                            'new_stock'      => $newStock,
+                            'motif'          => "Annulation commande : N° {$invoice->invoice_number}",
+                            'date' => now(),
+                            'synced'         => 0,
+                        ]);
+                    }
+
+                    $sale = Sale::where('id', $invoice->sale_id)->first();
+                    if ($sale) {
+                        $sale->load('details');
+                        $saleForAudit = $sale;
+                        SaleDetail::where('sale_id', $sale->id)->update(['is_deleted' => 1, 'synced' => 0]);
+                        $sale->update(['is_deleted' => 1, 'synced' => 0]);
+                    }
                 }
 
-                // log Audit for movement creation
-                $mouvIds = array_map(function ($m) {
-                    return $m->id;
-                }, $mouv);
+                if ($invDetails->count() > 0) {
+                    InvoiceDetail::where('invoice_id', $invoice->id)->update(['is_deleted' => 1, 'synced' => 0]);
+                }
+
+                $invoice->update(['is_deleted' => 1, 'synced' => 0]);
+
+                return [
+                    'mouv' => $mouv,
+                    'saleForAudit' => $saleForAudit,
+                ];
+            });
+
+            if ($auditData['mouv'] !== []) {
+                $mouvIds = array_map(fn($m) => $m->id, $auditData['mouv']);
                 \App\Jobs\LogAuditJob::dispatch(
                     Auth::id(),
                     'create',
                     Mouvement::class,
                     $mouvIds,
                     null,
-                    $mouv,
+                    $auditData['mouv'],
                     request()->url(),
                     request()->method(),
                 );
-
-                // delete sale and sale details
-                $sale = Sale::where('id', $invoice->sale_id)->first();
-                if ($sale) {
-                    $saleDetailsQuery = SaleDetail::where('sale_id', $sale->id);
-                    $sale->load('details');
-                    $saleDetailsQuery->update(['is_deleted' => 1, 'synced' => 0]);
-                    \App\Jobs\LogAuditJob::dispatch(
-                        $user->id,
-                        'delete',
-                        Sale::class,
-                        $sale->id,
-                        $sale,
-                        null,
-                        request()->url(),
-                        request()->method(),
-                    );
-                    $sale->update(['is_deleted' => 1, 'synced' => 0]);
-                }
             }
 
-            if ($invDetails->count() > 0) {
-                $invoice->load('details');
-                InvoiceDetail::where('invoice_id', $invoice->id)->update(['is_deleted' => 1, 'synced' => 0]);
+            if ($auditData['saleForAudit']) {
+                \App\Jobs\LogAuditJob::dispatch(
+                    $user->id,
+                    'delete',
+                    Sale::class,
+                    $auditData['saleForAudit']->id,
+                    $auditData['saleForAudit'],
+                    null,
+                    request()->url(),
+                    request()->method(),
+                );
             }
+
             \App\Jobs\LogAuditJob::dispatch(
                 $user->id,
                 'delete',
                 Invoice::class,
                 $invoice->id,
-                $invoice,
+                $invoiceForAudit,
                 null,
                 request()->url(),
                 request()->method(),
             );
-            $invoice->update(['is_deleted' => 1, 'synced' => 0]);
 
-            DB::commit();
+            $this->synchSalesAndInvoices();
 
             return response()->json([
                 'status' => 200,
@@ -1022,9 +1037,6 @@ class InvoiceController extends Controller
                 'message' => 'Proforma supprimée avec succès',
             ], 200);
         } catch (\Throwable $e) {
-
-            DB::rollBack();
-
             return response()->json([
                 'success' => false,
                 'message' => 'Impossible de supprimer la proforma',

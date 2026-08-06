@@ -1,0 +1,15 @@
+UPDATE clients SET synced = 1 WHERE id >0;
+UPDATE sales SET synced = 1 WHERE id >0;
+UPDATE sale_details SET synced = 1 WHERE id >0;
+UPDATE invoices SET synced = 1 WHERE id >0;
+UPDATE invoice_details SET synced = 1 WHERE id >0;
+UPDATE categories SET synced = 1 WHERE id >0;
+UPDATE produits SET synced = 1 WHERE id >0;
+UPDATE supplyers SET synced = 1 WHERE id >0;
+UPDATE branding_infos SET synced = 1 WHERE id >0;
+UPDATE familles SET synced = 1 WHERE id >0;
+UPDATE failed_audit_logs SET synced = 1 WHERE id >0;
+UPDATE invoice_settings SET synced = 1 WHERE id >0;
+UPDATE synchrons SET synced = 1 WHERE id >0;
+UPDATE users SET synced = 1 WHERE id >0;
+UPDATE mouvements SET synced = 1 WHERE id >0;

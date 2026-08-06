@@ -35,4 +35,10 @@ return [
         ],
     ],
 
+    'sync' => [
+        'api_url' => env('API_URL'),
+        'secret_key' => env('API_SECRET_KEY'),
+        'local_port' => env('LOCAL_PORT'),
+    ],
+
 ];

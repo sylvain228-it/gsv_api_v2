@@ -15,23 +15,6 @@ use function Symfony\Component\Clock\now;
 class CategoryApiController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Category::class);
-        }
-        // log audit
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Category::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index()
     {
         try {

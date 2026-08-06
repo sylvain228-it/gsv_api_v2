@@ -11,6 +11,7 @@ use App\Models\Sale;
 use App\Models\Supplyer;
 use App\Traits\ApiAppUtilityTrait;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class AdminDashoardController extends Controller
@@ -18,6 +19,14 @@ class AdminDashoardController extends Controller
     use ApiAppUtilityTrait;
     public function dashboard()
     {
+        if (!Auth::check()) {
+            return response()->json([
+                'status' => 401,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 401);
+        }
+
         $totalSales = Sale::where('is_deleted', 0)->count();
         $totalRevenue = Sale::where('is_deleted', 0)->sum('paid');
         $totalClients = Client::where('is_deleted', 0)->count();
@@ -26,16 +35,15 @@ class AdminDashoardController extends Controller
         $outOfStockProducts = Produit::where('is_deleted', 0)->where('stock', '<=', 0)->count();
         $lowStockProducts = Produit::where('is_deleted', 0)->whereColumn('stock', '<=', 'seuil')->count();
         $pendingOrdersCount = Sale::where('is_deleted', 0)->where("status", 'pending')->count();
-        $prods = Produit::where('is_deleted', 0)->get();
-        $stocksValue = 0;
-        foreach ($prods as $prod) {
-            $value = $prod->stock * $prod->purchase_price;
-            $stocksValue += $value;
-        }
+        $stocksValue = Produit::where('is_deleted', 0)->sum(DB::raw('stock * purchase_price'));
         $totalSupplyers = Supplyer::count();
         $totalCategories = Category::count();
         $totalFamilles = Famille::count();
-        $pendingSales = Sale::where('paid', '<', 'total_amount')->get();
+        $pendingSales = Sale::where('is_deleted', 0)
+            ->whereColumn('paid', '<', 'total_amount')
+            ->orderByDesc('id')
+            ->limit(20)
+            ->get();
         $data = [
             'total_sales' => $totalSales,
             'total_revenue' => $totalRevenue,

@@ -59,3 +59,36 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## GSV API — Queue & Sync
+
+This API uses a **database queue** (`QUEUE_CONNECTION=database`, often `sqlite_queue`) for sync and audit jobs.
+
+### Required processes
+
+1. **HTTP**: `php artisan serve` (or your web server)
+2. **Queue worker** (mandatory for sync):
+
+```bash
+php artisan queue:work --timeout=3600 --tries=3 --sleep=3
+```
+
+Align `--timeout` with `DB_QUEUE_RETRY_AFTER` (default **7200** in `.env.example`). Never set `retry_after` shorter than the longest job.
+
+3. **Scheduler** (daily full sync + monthly log cleanup):
+
+```bash
+php artisan schedule:work
+# or cron: * * * * * php /path/to/artisan schedule:run
+```
+
+### Local sync env
+
+```
+API_URL=https://your-remote-api.example/api
+API_SECRET_KEY=...
+LOCAL_PORT=:8000
+DB_QUEUE_RETRY_AFTER=7200
+```
+
+`DataSynchronJob` / full sync only run when the request URL contains `LOCAL_PORT`. Sync is dispatched **after writes**, not on every GET.

@@ -119,8 +119,8 @@ Route::group(['prefix' => 'admin', 'middleware' => ['auth:sanctum']], function (
     // invoice
     Route::group(['prefix' => 'invoices'], function () {
         Route::get('/', [InvoiceController::class, 'index']);
-        Route::get('{id}', [InvoiceController::class, 'show']);
         Route::get('by-sale-id/{saleId}', [InvoiceController::class, 'getInvoiceBySaleId']);
+        Route::get('{id}', [InvoiceController::class, 'show']);
         Route::post('store', [InvoiceController::class, 'store']);
         Route::post('direct-sell', [InvoiceController::class, 'directSell']);
         Route::post('proforma', [InvoiceController::class, 'storeProforma']);
@@ -162,6 +162,8 @@ Route::group(['prefix' => 'admin', 'middleware' => ['auth:sanctum']], function (
 
     // audit
     Route::get("audit-logs", [AuditController::class, 'index']);
+    Route::delete("audit-logs", [AuditController::class, 'destroyByFilter']);
+    Route::delete("audit-logs/{id}", [AuditController::class, 'destroy']);
     Route::resource("cart", CartController::class)->except(['create', 'edit']);
     Route::get("failed-audit-logs", [FailedAuditLogsController::class, 'index']);
 

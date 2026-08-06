@@ -13,11 +13,22 @@ class SynchronToAndFromServerApi extends Controller
 {
     use SynchroTableDataIfIsConnectedTraitApi;
 
+    protected function resolveAllowedModel(mixed $model): ?string
+    {
+        if (! is_string($model) || $model === '') {
+            return null;
+        }
+
+        if (! in_array($model, self::allowedSyncModels(), true)) {
+            return null;
+        }
+
+        return $model;
+    }
+
     //synchronize data to server
     public function synchronToServer(Request $request)
     {
-        Log::info("Received request to synchronize data to server. Request data: " . json_encode($request->all()));
-        // get table name from request
         $validator = Validator::make($request->all(), [
             'model' => 'required|string',
             'data' => 'required|string',
@@ -27,70 +38,89 @@ class SynchronToAndFromServerApi extends Controller
             return response()->json(['success' => false, 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
         }
         $dataValidate = $validator->validated();
-        $model = json_decode($dataValidate['model'], true);
+        $model = $this->resolveAllowedModel(json_decode($dataValidate['model'], true));
         $data = json_decode($dataValidate['data'], true);
         $secret_key = $dataValidate['secret_key'];
-        if ($secret_key !== env('API_SECRET_KEY')) {
+        if ($secret_key !== config('services.sync.secret_key', env('API_SECRET_KEY'))) {
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
         }
-        if (empty($model) || empty($data)) {
-            // Log the error for debugging
-            Log::error("Model or data is missing in the request. Model: " . json_encode($model) . ", Data: " . json_encode($data));
+        if (! $model || empty($data)) {
+            Log::error('Model or data is missing or not allowed in sync request.', [
+                'model' => $dataValidate['model'] ?? null,
+                'data_count' => is_array($data) ? count($data) : 0,
+            ]);
+
             return response()->json(['success' => false, 'message' => 'Model and data are required'], 400);
         }
 
-        // transaction to save data to server
+        Log::info('Received sync-to-server request', [
+            'model' => $model,
+            'record_count' => count($data),
+        ]);
+
         try {
-            DB::beginTransaction();
-            foreach ($data as $item) {
-                $item['synced'] = 1; // mark as synced
-                $item = $this->resolveSyncRelations($model, $item);
-                $result = $this->updateOrCreateWithTrashed($model, $this->syncMatchAttributes($model, $item), $item);
-                if ($result->is_deleted) {
-                    $result->delete();
+            DB::transaction(function () use ($model, $data) {
+                $relationCache = $this->preloadRelationMaps($model, $data);
+                foreach ($data as $item) {
+                    $item['synced'] = 1;
+                    $item = $this->resolveSyncRelations($model, $item, $relationCache);
+                    $result = $this->updateOrCreateWithTrashed($model, $this->syncMatchAttributes($model, $item), $item);
+                    if ($result->is_deleted) {
+                        $result->delete();
+                    }
                 }
-            }
-            DB::commit();
+            });
+
             return response()->json(['success' => true, 'message' => 'Data synchronized to server successfully']);
         } catch (\Exception $e) {
-            Log::error("Failed to synchronize data to server for model: $model. Error: " . $e->getMessage());
-            DB::rollback();
-            return response()->json(['success' => false, 'message' => 'Failed to synchronize data to server. Error: ' . $e->getMessage()]);
+            Log::error('Failed to synchronize data to server for model: '.$model.'. Error: '.$e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Failed to synchronize data to server']);
         }
     }
 
     // synchronize data from server
     public function synchronFromServer(Request $request)
     {
-        // get table name from request
         $validator = Validator::make($request->all(), [
             'model' => 'required|string',
             'secret_key' => 'required|string',
+            'limit' => 'nullable|integer|min:1|max:500',
+            'offset' => 'nullable|integer|min:0',
         ]);
         if ($validator->fails()) {
             return response()->json(['success' => false, 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
         }
         $dataValidate = $validator->validated();
-        $model = json_decode($dataValidate['model'], true);
+        $model = $this->resolveAllowedModel(json_decode($dataValidate['model'], true));
         $secret_key = $dataValidate['secret_key'];
-        if ($secret_key !== env('API_SECRET_KEY')) {
+        $limit = (int) ($dataValidate['limit'] ?? 200);
+        $offset = (int) ($dataValidate['offset'] ?? 0);
+
+        if ($secret_key !== config('services.sync.secret_key', env('API_SECRET_KEY'))) {
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
         }
-        if (empty($model)) {
+        if (! $model) {
             return response()->json(['success' => false, 'message' => 'Model is required'], 400);
         }
         try {
-            $serverData = $this->prepareDataForSync($model, $model::where('synced', 0)->get());
+            $records = $model::where('synced', 0)
+                ->orderBy('id')
+                ->offset($offset)
+                ->limit($limit)
+                ->get();
+            $serverData = $this->prepareDataForSync($model, $records);
+
             return response()->json(['success' => true, 'data' => $serverData]);
         } catch (\Exception $e) {
-            Log::error("Failed to synchronize data from server for model: $model. Error: " . $e->getMessage());
-            return response()->json(['success' => false, 'message' => 'Failed to synchronize data from server. Error: ' . $e->getMessage()]);
+            Log::error('Failed to synchronize data from server for model: '.$model.'. Error: '.$e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Failed to synchronize data from server']);
         }
     }
 
     public function markDataAsSynced(Request $request)
     {
-        // get table name and data ids from request
         $validator = Validator::make($request->all(), [
             'model' => 'required|string',
             'ids' => 'required|string',
@@ -100,13 +130,13 @@ class SynchronToAndFromServerApi extends Controller
             return response()->json(['success' => false, 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
         }
         $dataValidate = $validator->validated();
-        $model = json_decode($dataValidate['model'], true);
+        $model = $this->resolveAllowedModel(json_decode($dataValidate['model'], true));
         $ids = json_decode($dataValidate['ids'], true);
         $secret_key = $dataValidate['secret_key'];
-        if ($secret_key !== env('API_SECRET_KEY')) {
+        if ($secret_key !== config('services.sync.secret_key', env('API_SECRET_KEY'))) {
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 401);
         }
-        if (empty($model) || empty($ids)) {
+        if (! $model || empty($ids)) {
             return response()->json(['success' => false, 'message' => 'Model and ids are required'], 400);
         }
         try {
@@ -115,8 +145,9 @@ class SynchronToAndFromServerApi extends Controller
 
             return response()->json(['success' => true, 'message' => 'Data marked as synced successfully']);
         } catch (\Exception $e) {
-            Log::error("Failed to mark data as synced for model: $model. Error: " . $e->getMessage());
-            return response()->json(['success' => false, 'message' => 'Failed to mark data as synced. Error: ' . $e->getMessage()]);
+            Log::error('Failed to mark data as synced for model: '.$model.'. Error: '.$e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'Failed to mark data as synced']);
         }
     }
 }

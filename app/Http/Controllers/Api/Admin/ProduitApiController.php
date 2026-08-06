@@ -20,23 +20,6 @@ use function Symfony\Component\Clock\now;
 class ProduitApiController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for Produit table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Produit::class);
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Produit::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index(Request $request)
     {
         $user = User::find(Auth::id());
@@ -105,21 +88,30 @@ class ProduitApiController extends Controller
                 $searchResultCount = $produitQuery->count();
                 $produits = $produitQuery->paginate($rowPerPage);
             } else if ($familleId == null && $query != null) {
-                $produitQuery = Produit::where('is_deleted', 0)->where('name', 'LIKE', "%$query%")
-                    ->orWhere('code', 'LIKE', "%$query%")->orWhere('barcode', 'LIKE', "%$query%")
+                $produitQuery = Produit::where('is_deleted', 0)
+                    ->where(function ($q) use ($query) {
+                        $q->where('name', 'LIKE', "%$query%")
+                            ->orWhere('code', 'LIKE', "%$query%")
+                            ->orWhere('barcode', 'LIKE', "%$query%");
+                    })
                     ->orderBy('name', 'ASC');
                 $searchResultCount = $produitQuery->count();
                 $produits = $produitQuery->paginate($rowPerPage);
             } else {
 
-                $produitQuery = Produit::where('is_deleted', 0)->where('name', 'LIKE', "%$query%")
-                    ->where('famille_id', $familleId)->orWhere('code', 'LIKE', "%$query%")->orWhere('barcode', 'LIKE', "%$query%")
+                $produitQuery = Produit::where('is_deleted', 0)
+                    ->where('famille_id', $familleId)
+                    ->where(function ($q) use ($query) {
+                        $q->where('name', 'LIKE', "%$query%")
+                            ->orWhere('code', 'LIKE', "%$query%")
+                            ->orWhere('barcode', 'LIKE', "%$query%");
+                    })
                     ->orderBy('name', 'ASC');
                 $searchResultCount = $produitQuery->count();
                 $produits = $produitQuery->paginate($rowPerPage);
             }
 
-            $totalValue = Produit::where('is_deleted', 0)->sum('purchase_price');
+            $totalValue = Produit::where('is_deleted', 0)->sum(DB::raw('stock * purchase_price'));
             return response()->json([
                 'status' => 200,
                 'data' => $produits,
@@ -181,13 +173,22 @@ class ProduitApiController extends Controller
             } else if ($familleId != null && $query == null) {
                 $produits = Produit::where('is_deleted', 0)->where('famille_id', $familleId)->orderBy('name', 'ASC')->get();
             } else if ($familleId == null && $query != null) {
-                $produits = Produit::where('is_deleted', 0)->where('name', 'LIKE', "%$query%")
-                    ->orWhere('code', 'LIKE', "%$query%")->orWhere('barcode', 'LIKE', "%$query%")
+                $produits = Produit::where('is_deleted', 0)
+                    ->where(function ($q) use ($query) {
+                        $q->where('name', 'LIKE', "%$query%")
+                            ->orWhere('code', 'LIKE', "%$query%")
+                            ->orWhere('barcode', 'LIKE', "%$query%");
+                    })
                     ->orderBy('name', 'ASC')->get();
             } else {
 
-                $produits = Produit::where('is_deleted', 0)->where('name', 'LIKE', "%$query%")
-                    ->where('famille_id', $familleId)->orWhere('code', 'LIKE', "%$query%")->orWhere('barcode', 'LIKE', "%$query%")
+                $produits = Produit::where('is_deleted', 0)
+                    ->where('famille_id', $familleId)
+                    ->where(function ($q) use ($query) {
+                        $q->where('name', 'LIKE', "%$query%")
+                            ->orWhere('code', 'LIKE', "%$query%")
+                            ->orWhere('barcode', 'LIKE', "%$query%");
+                    })
                     ->orderBy('name', 'ASC')->get();
             }
 
@@ -255,6 +256,7 @@ class ProduitApiController extends Controller
                 'date' => now(),
                 'synced'         => 0,
             ]);
+            $this->dispatchTableSync(Produit::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'Produit créé avec succès.',
@@ -344,6 +346,7 @@ class ProduitApiController extends Controller
                 }
             }
             DB::commit();
+            $this->dispatchTableSync(Produit::class);
             return response()->json([
                 'status' => 201,
                 'created' => $created,
@@ -377,6 +380,7 @@ class ProduitApiController extends Controller
                 $data['stock'] = $produit->stock;
             }
             $produit->update($data);
+            $this->dispatchTableSync(Produit::class);
 
             return response()->json([
                 'status' => 200,
@@ -422,43 +426,38 @@ class ProduitApiController extends Controller
 
     public function destroy(string $id)
     {
-        DB::beginTransaction();
         $produit = Produit::where('is_deleted', 0)->find($id);
-        if (!$produit) {
+        if (! $produit) {
             return response()->json([
                 'status' => 404,
                 'error' => 'Produit non trouvé',
                 'message' => 'Produit non trouvé',
             ], 404);
         }
+
+        if ($produit->invoiceDetails()->exists()) {
+            return response()->json([
+                'status' => 400,
+                'message' => 'Impossible de supprimer ce produit car il est associé à des factures.',
+            ], 400);
+        }
+
         try {
-            $hasInvoices = $produit->invoiceDetails()->exists();
+            DB::transaction(function () use ($produit) {
+                $produit->update(['is_deleted' => 1, 'synced' => 0]);
+            });
 
-            if ($hasInvoices) {
-                DB::rollBack();
-
-                return response()->json([
-                    'status' => 400,
-                    'message' => "Impossible de supprimer ce produit car il est associé à des factures.",
-                ], 400);
-            }
-
-            // Suppression définitive du produit
-            $produit->update(['is_deleted' => 1, 'synced' => 0]);
-
-            DB::commit();
+            $this->dispatchTableSync(Produit::class);
 
             return response()->json([
                 'status' => 200,
                 'message' => 'Produit supprimé définitivement avec succès.',
             ], 200);
         } catch (\Exception $e) {
-            DB::rollBack();
-
             return response()->json([
                 'status' => 500,
                 'error' => $e->getMessage(),
-                'message' => "Échec de la suppression du produit.",
+                'message' => 'Échec de la suppression du produit.',
             ], 500);
         }
     }

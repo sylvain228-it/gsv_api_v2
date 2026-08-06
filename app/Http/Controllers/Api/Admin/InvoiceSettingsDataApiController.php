@@ -13,23 +13,6 @@ use Illuminate\Support\Facades\Validator;
 class InvoiceSettingsDataApiController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for InvoiceSetting table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(InvoiceSetting::class);
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            InvoiceSetting::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index()
     {
         try {

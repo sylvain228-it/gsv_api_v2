@@ -14,13 +14,6 @@ use Spatie\Permission\Models\Role;
 class AdminRolePermissionController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for User table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Role::class);
-        }
-    }
     public function roles(int $id)
     {
         try {

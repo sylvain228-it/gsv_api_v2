@@ -91,65 +91,105 @@ trait ApiAppUtilityTrait
 
     public function updateProductStock($prodId, $mouvType, $quantity)
     {
-        $produit = Produit::find($prodId);
-        if (!$produit) {
+        $produit = Produit::where('id', $prodId)->lockForUpdate()->first();
+        if (! $produit) {
             throw new \InvalidArgumentException('Produit non trouve');
         }
 
-        $quantity = (int) $quantity;
-        $newStock =  $mouvType === "out" ? $produit->stock - $quantity : $produit->stock + $quantity;
-        if ($newStock < 0) {
-            throw new \InvalidArgumentException('Stock insuffisant');
+        $signedQty = is_string($quantity) && preg_match('/^[+-]/', $quantity)
+            ? (int) $quantity
+            : (int) $quantity;
+        $absQty = abs($signedQty);
+
+        if ($mouvType === 'out') {
+            $updated = Produit::where('id', $prodId)
+                ->where('stock', '>=', $absQty)
+                ->decrement('stock', $absQty, ['synced' => 0]);
+            if (! $updated) {
+                throw new \InvalidArgumentException('Stock insuffisant');
+            }
+            $produit->refresh();
+
+            return $produit->stock;
         }
 
-        if ($mouvType === "in") {
-            $produit->increment('stock', $quantity, ['synced' => 0]);
-        } elseif ($mouvType === "out") {
-            $produit->decrement('stock', $quantity, ['synced' => 0]);
-        } elseif ($mouvType === "ajust") {
+        if ($mouvType === 'in') {
+            $produit->increment('stock', $absQty, ['synced' => 0]);
+            $produit->refresh();
+
+            return $produit->stock;
+        }
+
+        if ($mouvType === 'ajust') {
+            $newStock = $produit->stock + $signedQty;
+            if ($newStock < 0) {
+                throw new \InvalidArgumentException('Stock insuffisant');
+            }
             $produit->update([
                 'stock' => $newStock,
                 'synced' => 0,
             ]);
+
+            return $newStock;
         }
-        return $newStock;
+
+        throw new \InvalidArgumentException('Type de mouvement invalide');
     }
 
     // 
 
     public function checkInternetConnectivity()
     {
-        $connected = @fsockopen("www.google.com", 80);
+        $apiUrl = config('services.sync.api_url', env('API_URL'));
+        if (! $apiUrl) {
+            return false;
+        }
+
+        $host = parse_url($apiUrl, PHP_URL_HOST);
+        $port = parse_url($apiUrl, PHP_URL_PORT)
+            ?: (parse_url($apiUrl, PHP_URL_SCHEME) === 'https' ? 443 : 80);
+
+        if (! $host) {
+            return false;
+        }
+
+        $connected = @fsockopen($host, (int) $port, $errno, $errstr, 3);
         if ($connected) {
             fclose($connected);
+
             return true;
         }
+
         return false;
     }
-    public function checkLocalConnection()
+    public function isLocalInstance(): bool
     {
-        $uri = request()->getRequestUri();
-        // if uri contains :8000
-        if (strpos($uri, ':8000') !== false) {
-            return true;
+        $localPort = config('services.sync.local_port', env('LOCAL_PORT'));
+
+        return $localPort && str_contains((string) request()->url(), (string) $localPort);
+    }
+
+    public function dispatchTableSync(string ...$tableClasses): void
+    {
+        if (! $this->isLocalInstance()) {
+            return;
         }
-        return false;
-    }
-    public function canRunSynchronization()
-    {
-        return Auth::check();
+
+        foreach ($tableClasses as $tableClass) {
+            \App\Jobs\DataSynchronJob::dispatch($tableClass);
+        }
     }
 
     public function synchSalesAndInvoices()
     {
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Sale::class);
-            \App\Jobs\DataSynchronJob::dispatch(SaleDetail::class);
-            \App\Jobs\DataSynchronJob::dispatch(Invoice::class);
-            \App\Jobs\DataSynchronJob::dispatch(InvoiceDetail::class);
-            \App\Jobs\DataSynchronJob::dispatch(Mouvement::class);
-            \App\Jobs\DataSynchronJob::dispatch(Produit::class);
-        }
+        $this->dispatchTableSync(
+            Sale::class,
+            SaleDetail::class,
+            Invoice::class,
+            InvoiceDetail::class,
+            Mouvement::class,
+            Produit::class,
+        );
     }
 
     public function getDateRange(Request $request, bool $isAutoFilter = false)
@@ -178,8 +218,14 @@ trait ApiAppUtilityTrait
         if ($endDateInput) {
             $endDate = $endDateInput;
         }
-        if (!$startDate || !$endDate) {
+        if (!$startDate && !$endDate) {
             return null;
+        } else if (!$startDate && $endDate) {
+            // start date = end date - 1 month
+            $startDate = \Carbon\Carbon::parse($endDate)->subMonth()->startOfDay();
+        } else if ($startDate && !$endDate) {
+            // end date = start date + 1 month
+            $endDate = \Carbon\Carbon::parse($startDate)->addMonth()->endOfDay();
         }
         // check dates format
         try {

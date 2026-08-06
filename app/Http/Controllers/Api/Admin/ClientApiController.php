@@ -12,23 +12,6 @@ use Illuminate\Support\Facades\Validator;
 
 class ClientApiController extends Controller
 {
-    public function __construct()
-    {
-        // dispatch data synchronization job for Client table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Client::class);
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Client::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
 
     public function index()
     {
@@ -74,8 +57,13 @@ class ClientApiController extends Controller
                 $searchResultCount = $clientQuery->count();
                 $clients = $clientQuery->paginate($rowPerPage);
             } else {
-                $clientQuery = Client::where('is_deleted', 0)->where('name', 'LIKE', "%$query%")
-                    ->where('type', $clientType)->orWhere('phone', 'LIKE', "%$query%")->orWhere('email', 'LIKE', "%$query%")
+                $clientQuery = Client::where('is_deleted', 0)
+                    ->where('type', $clientType)
+                    ->where(function ($q) use ($query) {
+                        $q->where('name', 'LIKE', "%$query%")
+                            ->orWhere('phone', 'LIKE', "%$query%")
+                            ->orWhere('email', 'LIKE', "%$query%");
+                    })
                     ->orderBy('name', 'ASC');
 
                 $clients = $clientQuery->paginate($rowPerPage);
@@ -123,8 +111,13 @@ class ClientApiController extends Controller
                     })
                     ->orderBy('name', 'ASC')->get();
             } else {
-                $clients = Client::where('is_deleted', 0)->where('name', 'LIKE', "%$query%")
-                    ->where('type', $clientType)->orWhere('phone', 'LIKE', "%$query%")->orWhere('email', 'LIKE', "%$query%")
+                $clients = Client::where('is_deleted', 0)
+                    ->where('type', $clientType)
+                    ->where(function ($q) use ($query) {
+                        $q->where('name', 'LIKE', "%$query%")
+                            ->orWhere('phone', 'LIKE', "%$query%")
+                            ->orWhere('email', 'LIKE', "%$query%");
+                    })
                     ->orderBy('name', 'ASC')->get();
             }
 

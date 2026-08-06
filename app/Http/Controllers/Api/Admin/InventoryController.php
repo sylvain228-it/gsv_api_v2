@@ -10,6 +10,7 @@ use App\Models\Produit;
 use App\Models\User;
 use App\Traits\ApiAppUtilityTrait;
 use Exception;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -21,24 +22,6 @@ use function Symfony\Component\Clock\now;
 class InventoryController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for Inventaire table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Inventaire::class);
-            \App\Jobs\DataSynchronJob::dispatch(InventaireDetail::class);
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Inventaire::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     /**
      * Display a listing of the resource.
      */
@@ -71,7 +54,10 @@ class InventoryController extends Controller
             ], 403);
         }
 
-        $data = Inventaire::where('is_deleted', 0)->with(['user', 'details.produit'])->orderBy('created_at', 'desc')->get();
+        $data = Inventaire::where('is_deleted', 0)
+            ->with(['user', 'details.produit'])
+            ->orderBy('created_at', 'desc')
+            ->get();
         return response()->json([
             'status' => 200,
             'data' => $data,
@@ -125,52 +111,96 @@ class InventoryController extends Controller
             ]);
 
             /** =========================
-             * 2. Chargement produits
+             * 2. Chargement produits + agrégats bulk
              * ========================= */
             $products = Produit::where('is_deleted', 0)->orderByDesc('id')->get();
-            $oldInventaire = Inventaire::where('is_deleted', 0)->where('status', 'completed')->whereNot('id', $inventory->id)->orderByDesc('date')->first();
-            $actualInventaire = Inventaire::find($inventory->id);
-            // get product quantity from product's last mouvement where mouvement date < inventory start date
-            foreach ($products as $product) {
-                $mouv = Mouvement::where('produit_id', $product->id)->where('date', '<', $actualInventaire->date)->orderByDesc('date')->first();
-                if ($mouv) {
-                    $product->stock = $mouv->new_stock;
-                }
+            $oldInventaire = Inventaire::where('is_deleted', 0)
+                ->where('status', 'completed')
+                ->whereNot('id', $inventory->id)
+                ->orderByDesc('date')
+                ->first();
+            $inventaireDate = $inventory->date;
+            $now = now();
+            $userId = Auth::id();
+
+            // Last mouvement before inventory date per product (one query)
+            $lastMouvIds = Mouvement::where('is_deleted', 0)
+                ->where('date', '<', $inventaireDate)
+                ->select('produit_id', DB::raw('MAX(id) as max_id'))
+                ->groupBy('produit_id')
+                ->pluck('max_id');
+            $lastMouvsByProduit = $lastMouvIds->isEmpty()
+                ? collect()
+                : Mouvement::whereIn('id', $lastMouvIds)->get()->keyBy('produit_id');
+
+            // Initial stock mouvements (type=initial) keyed by produit_id
+            $initialByProduit = Mouvement::where('is_deleted', 0)
+                ->where('type', 'initial')
+                ->get()
+                ->keyBy('produit_id');
+
+            // total_in / total_out aggregates
+            $inQuery = Mouvement::where('is_deleted', 0)
+                ->where('type', 'in')
+                ->where('date', '<', $inventaireDate);
+            $outQuery = Mouvement::where('is_deleted', 0)
+                ->where('type', 'out')
+                ->where('date', '<', $inventaireDate);
+
+            if ($oldInventaire) {
+                $inQuery->where('date', '>=', $oldInventaire->date);
+                $outQuery->where('date', '>=', $oldInventaire->date);
+
+                $inventoryMouvIds = Mouvement::where('is_deleted', 0)
+                    ->where('type', 'inventory')
+                    ->where('date', '>=', $oldInventaire->date)
+                    ->select('produit_id', DB::raw('MAX(id) as max_id'))
+                    ->groupBy('produit_id')
+                    ->pluck('max_id');
+                $inventoryMouvsByProduit = $inventoryMouvIds->isEmpty()
+                    ? collect()
+                    : Mouvement::whereIn('id', $inventoryMouvIds)->get()->keyBy('produit_id');
+            } else {
+                $inventoryMouvsByProduit = collect();
             }
 
+            $totalInByProduit = $inQuery
+                ->select('produit_id', DB::raw('SUM(quantity) as total'))
+                ->groupBy('produit_id')
+                ->pluck('total', 'produit_id');
+            $totalOutByProduit = $outQuery
+                ->select('produit_id', DB::raw('SUM(quantity) as total'))
+                ->groupBy('produit_id')
+                ->pluck('total', 'produit_id');
+
+            /** =========================
+             * 3. Détails inventaire (bulk insert)
+             * ========================= */
+            $rows = [];
             foreach ($products as $product) {
+                $lastMouv = $lastMouvsByProduit->get($product->id);
+                $stockSysteme = $lastMouv ? $lastMouv->new_stock : $product->stock;
 
-                // calculs stock
+                $totalIn = (float) ($totalInByProduit[$product->id] ?? 0);
+                $totalOut = (float) ($totalOutByProduit[$product->id] ?? 0);
+
                 $productInitialStock = 0;
-                $totalIn  = $product->mouvements()->where('type', 'in')->where('date', '<', $actualInventaire->date)->sum('quantity');
-                $totalOut = $product->mouvements()->where('type', 'out')->where('date', '<', $actualInventaire->date)->sum('quantity');
-                $mouv = Mouvement::where('produit_id', $product->id)->where('type', 'initial')->first();
-                if ($mouv) {
-                    $productInitialStock = $mouv->quantity;
-                }
-                // Si un inventaire précédent existe, calculer le stock système à partir de ce dernier
                 if ($oldInventaire) {
-                    $totalIn  = $product->mouvements()->where('type', 'in')->where('date', '>=', $oldInventaire->date)->where('date', '<', $actualInventaire->date)->sum('quantity');
-                    $totalOut = $product->mouvements()->where('type', 'out')->where('date', '>=', $oldInventaire->date)->where('date', '<', $actualInventaire->date)->sum('quantity');
-                    $mouv = Mouvement::where('produit_id', $product->id)->where('date', '>=', $oldInventaire->date)->where('type', 'inventory')->orderByDesc('id')->first();
-                    if ($mouv) {
-                        $productInitialStock = $mouv->quantity;
-                    }
+                    $invMouv = $inventoryMouvsByProduit->get($product->id);
+                    $productInitialStock = $invMouv ? $invMouv->quantity : 0;
+                } else {
+                    $initMouv = $initialByProduit->get($product->id);
+                    $productInitialStock = $initMouv ? $initMouv->quantity : 0;
                 }
 
-                $stockSysteme = $product->stock;
-                $ecart        = 0 - $stockSysteme;
-
+                $ecart = 0 - $stockSysteme;
                 $valeurSysteme = $stockSysteme * $product->purchase_price;
                 $ecartValeur = 0 - $valeurSysteme;
 
-                /** =========================
-                 * 3. Détails inventaire
-                 * ========================= */
-                InventaireDetail::create([
+                $rows[] = [
                     'saved_code'        => uniqid('invd_'),
                     'inventaire_id'     => $inventory->id,
-                    'user_id'           => Auth::id(),
+                    'user_id'           => $userId,
                     'famille_id'        => $product->famille_id,
                     'category_id'       => $product->category_id,
                     'produit_id'        => $product->id,
@@ -186,12 +216,21 @@ class InventoryController extends Controller
                     'valeur_physique'   => 0,
                     'ecart_valeur'      => $ecartValeur,
                     'synced'            => 0,
-                ]);
+                    'is_deleted'        => 0,
+                    'created_at'        => $now,
+                    'updated_at'        => $now,
+                ];
             }
 
+            foreach (array_chunk($rows, 500) as $chunk) {
+                InventaireDetail::insert($chunk);
+            }
 
             DB::commit();
-            // \App\Jobs\InventoryDetailsRecordJob::dispatch($inventory->id);
+
+            if (method_exists($this, 'dispatchTableSync')) {
+                $this->dispatchTableSync(Inventaire::class, InventaireDetail::class);
+            }
 
             return response()->json([
                 'status'    => 201,
@@ -274,10 +313,6 @@ class InventoryController extends Controller
             ], 422);
         }
         try {
-
-            /** =========================
-             * 1. Création inventaire
-             * ========================= */
             $inventory->update([
                 'name'        => $request->name,
                 'reference'   => $request->reference,
@@ -287,22 +322,63 @@ class InventoryController extends Controller
                 'synced'      => 0,
             ]);
 
-            DB::commit();
+            if (method_exists($this, 'dispatchTableSync')) {
+                $this->dispatchTableSync(Inventaire::class);
+            }
 
             return response()->json([
                 'status'    => 200,
                 'message'   => 'Inventaire modifié avec succès',
             ], 200);
         } catch (Exception $e) {
-
-            DB::rollBack();
-
             return response()->json([
                 'status'  => 500,
                 'message' => 'Erreur modification inventaire',
                 'error'   => $e->getMessage(),
             ], 500);
         }
+    }
+
+    public function reopen(string $id)
+    {
+        $user = User::find(Auth::id());
+        if (!$user->can('inventory.edit')) {
+            return response()->json([
+                'status' => 403,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 403);
+        }
+
+        $inventory = Inventaire::where('is_deleted', 0)->find($id);
+        if (!$inventory) {
+            return response()->json([
+                'status' => 404,
+                'message' => 'Inventaire non trouvé.',
+            ], 404);
+        }
+
+        if ($inventory->status !== 'completed') {
+            return response()->json([
+                'status' => 400,
+                'message' => 'Seuls les inventaires clôturés peuvent être réouverts.',
+            ], 400);
+        }
+
+        $inventory->update([
+            'status' => 'in_progress',
+            'synced' => 0,
+            'user_id' => Auth::id(),
+        ]);
+
+        if (method_exists($this, 'dispatchTableSync')) {
+            $this->dispatchTableSync(Inventaire::class);
+        }
+
+        return response()->json([
+            'status' => 200,
+            'message' => 'Inventaire réouvert avec succès',
+        ], 200);
     }
 
     public function close(Request $request, int $id)
@@ -329,104 +405,90 @@ class InventoryController extends Controller
             ], 422);
         }
 
-        DB::beginTransaction();
-
         try {
+            DB::transaction(function () use ($request, $id) {
+                $inventory = Inventaire::where('is_deleted', 0)->where('id', $id)
+                    ->where('status', '!=', 'completed')
+                    ->first();
 
-            /** =========================
-             * 1. Inventaire
-             * ========================= */
-            $inventory = Inventaire::where('is_deleted', 0)->where('id', $id)
-                ->where('status', '!=', 'completed')
-                ->first();
-            if (!$inventory) {
-                return response()->json([
-                    'status' => 404,
-                    'message' => 'Inventaire non trouvé ou déjà clôturé.',
-                ], 404);
-            }
-            if (InventaireDetail::where('inventaire_id', $inventory->id)->where("status", 'inventory')->first()) {
-                return response()->json([
-                    'status' => 403,
-                    'message' => 'Tous les produits doivent être inventoriés avant de clôturer l\'inventaire.',
-                ], 403);
-            }
+                if (! $inventory) {
+                    throw new HttpResponseException(response()->json([
+                        'status' => 404,
+                        'message' => 'Inventaire non trouvé ou déjà clôturé.',
+                    ], 404));
+                }
 
+                if (InventaireDetail::where('inventaire_id', $inventory->id)->where('status', 'inventory')->first()) {
+                    throw new HttpResponseException(response()->json([
+                        'status' => 403,
+                        'message' => 'Tous les produits doivent être inventoriés avant de clôturer l\'inventaire.',
+                    ], 403));
+                }
 
-            $inventory->update([
-                'observations' => $request->observations,
-                'end_date'     => $request->end_date,
-                'synced'       => 0,
-                'user_id'     => Auth::id(),
-            ]);
+                $inventory->update([
+                    'observations' => $request->observations,
+                    'end_date'     => $request->end_date,
+                    'synced'       => 0,
+                    'user_id'     => Auth::id(),
+                ]);
 
-            // inv close dispa heretch job to update stock and create mouvements
-            $details =  InventaireDetail::where('inventaire_id', $id)->where('is_deleted', 0)->get();
+                $details = InventaireDetail::where('inventaire_id', $id)->where('is_deleted', 0)->get();
 
-            foreach ($details as $detail) {
-                $product = Produit::find($detail->produit_id);
-                // create ajust mouvement
-                if ($product) {
-
-                    Mouvement::create([
-                        'saved_code'     => uniqid('mouv_'),
-                        'produit_id'     => $detail->produit_id,
-                        'type'           => 'inventory',
-                        'ref'            => "INV_" . $inventory->id,
-                        'quantity'       => $detail->stock_physique,
-                        'old_stock'      => $product->stock,
-                        'new_stock'      => $detail->stock_physique,
-                        'unit_price'    => $product->purchase_price,
-                        'unit'          =>  $product->unit,
-                        'motif'          => "Inventaire : {$inventory->reference}",
-                        'date' => $inventory->end_date,
-                        'user_id'        => Auth::id(),
-                        'synced'         => 0,
-                    ]);
-
-                    if ($detail->ecart != 0) {
-                        $newStock = $product->stock + $detail->ecart; /* mouvements continuaient lors de l'inventaire */
-                        // ajuster le stock du produit
+                foreach ($details as $detail) {
+                    $product = Produit::where('id', $detail->produit_id)->lockForUpdate()->first();
+                    if ($product) {
                         Mouvement::create([
                             'saved_code'     => uniqid('mouv_'),
                             'produit_id'     => $detail->produit_id,
-                            'type'           => 'ajust',
-                            'ref'            => "INV_" . $inventory->id . '_AD',
-                            'unit'          =>  $product->unit,
-                            'quantity'       => $detail->ecart,
+                            'type'           => 'inventory',
+                            'ref'            => 'INV_'.$inventory->id,
+                            'quantity'       => $detail->stock_physique,
                             'old_stock'      => $product->stock,
-                            'new_stock'      => $newStock,
+                            'new_stock'      => $detail->stock_physique,
                             'unit_price'    => $product->purchase_price,
-                            'motif'          => "Ajustement d'inventaire : {$inventory->reference}",
+                            'unit'          =>  $product->unit,
+                            'motif'          => "Inventaire : {$inventory->reference}",
                             'date' => $inventory->end_date,
                             'user_id'        => Auth::id(),
                             'synced'         => 0,
                         ]);
-                        // update stock produit
-                        $product->stock = $newStock;
-                        $product->synced = 0;
-                        $product->update();
+
+                        if ($detail->ecart != 0) {
+                            $oldStock = $product->stock;
+                            $signedQty = ($detail->ecart > 0 ? '+' : '') . $detail->ecart;
+                            $newStock = $this->updateProductStock($product->id, 'ajust', $signedQty);
+                            Mouvement::create([
+                                'saved_code'     => uniqid('mouv_'),
+                                'produit_id'     => $detail->produit_id,
+                                'type'           => 'ajust',
+                                'ref'            => 'INV_'.$inventory->id.'_AD',
+                                'unit'          =>  $product->unit,
+                                'quantity'       => $detail->ecart,
+                                'old_stock'      => $oldStock,
+                                'new_stock'      => $newStock,
+                                'unit_price'    => $product->purchase_price,
+                                'motif'          => "Ajustement d'inventaire : {$inventory->reference}",
+                                'date' => $inventory->end_date,
+                                'user_id'        => Auth::id(),
+                                'synced'         => 0,
+                            ]);
+                        }
                     }
                 }
-            }
 
-
-            $inventory->status = "completed";
-            $inventory->synced = 0;
-            $inventory->update();
-
-            // \App\Jobs\InventoryDetailsRecordJob::dispatch($inventory->id, 'close');
-
-            DB::commit();
+                $inventory->status = 'completed';
+                $inventory->synced = 0;
+                $inventory->update();
+            });
 
             return response()->json([
                 'status'  => 200,
                 'message' => 'Inventaire clôturé avec succès',
             ], 200);
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (Exception $e) {
-
-            DB::rollBack();
-            Log::error('Erreur clôture inventaire: ' . $e->getMessage() . "Trace : " . $e->getTraceAsString());
+            Log::error('Erreur clôture inventaire: '.$e->getMessage().'Trace : '.$e->getTraceAsString());
 
             return response()->json([
                 'status'  => 500,
@@ -450,42 +512,39 @@ class InventoryController extends Controller
             ], 403);
         }
 
+        $inventory = Inventaire::where('is_deleted', 0)->with('details')
+            ->where('id', $id)
+            ->first();
+
+        if (! $inventory) {
+            return response()->json([
+                'status' => 404,
+                'message' => 'Inventaire non trouvé.',
+            ], 404);
+        }
+
         try {
+            DB::transaction(function () use ($inventory) {
+                $details = $inventory->details()->get();
 
-            /** =========================
-             * 1. Inventaire
-             * ========================= */
-            DB::beginTransaction();
-            $inventory = Inventaire::where('is_deleted', 0)->with('details')
-                ->where('id', $id)
-                ->first();
-            if (!$inventory) {
-                return response()->json([
-                    'status' => 404,
-                    'message' => 'Inventaire non trouvé.',
-                ], 404);
-            }
-            $details = $inventory->details()->get();
-
-            // \App\Jobs\InventoryDetailsRecordJob::dispatch($inventory->id, 'delete');
-            if ($inventory->status === "completed") {
-                // Si l'inventaire est déjà complété, il faut aussi supprimer les mouvements d'inventaire associés
-                $ref = "INV_" . $inventory->id;
-                Mouvement::where('type', 'inventory')->where('ref', $ref)->update(['is_deleted' => 1, 'synced' => 0]);
-                foreach ($details as $detail) {
-                    $product = Produit::find($detail->produit_id);
-                    if ($product) {
-                        if ($detail->ecart != 0) {
-                            $newStock = $product->stock - $detail->ecart;
-                            // ajuster le stock du produit
+                if ($inventory->status === 'completed') {
+                    $ref = 'INV_'.$inventory->id;
+                    Mouvement::where('type', 'inventory')->where('ref', $ref)->update(['is_deleted' => 1, 'synced' => 0]);
+                    foreach ($details as $detail) {
+                        $product = Produit::where('id', $detail->produit_id)->lockForUpdate()->first();
+                        if ($product && $detail->ecart != 0) {
+                            $oldStock = $product->stock;
+                            $reverseEcart = -$detail->ecart;
+                            $signedQty = ($reverseEcart > 0 ? '+' : '') . $reverseEcart;
+                            $newStock = $this->updateProductStock($product->id, 'ajust', $signedQty);
                             Mouvement::create([
                                 'saved_code'     => uniqid('mouv_'),
                                 'produit_id'     => $detail->produit_id,
                                 'type'           => 'ajust',
-                                'ref'            => "INV_" . $inventory->id . "_AD",
-                                'quantity'       => $detail->ecart,
+                                'ref'            => 'INV_'.$inventory->id.'_AD',
+                                'quantity'       => $reverseEcart,
                                 'unit'          =>  $product->unit,
-                                'old_stock'      => $product->stock,
+                                'old_stock'      => $oldStock,
                                 'new_stock'      => $newStock,
                                 'unit_price'    => $product->purchase_price,
                                 'motif'          => "Annulation ajustement d'inventaire : {$inventory->reference}",
@@ -493,30 +552,21 @@ class InventoryController extends Controller
                                 'user_id'        => Auth::id(),
                                 'synced'         => 0,
                             ]);
-                            // update stock produit
-                            $product->stock = $newStock;
-                            $product->synced = 0;
-                            $product->update();
                         }
                     }
                 }
-            }
 
-            // Supprimer les détails d'inventaire associés
-            InventaireDetail::where('inventaire_id', $inventory->id)->update(['is_deleted' => 1, 'synced' => 0]);
-            // Marquer l'inventaire comme supprimé
-            $inventory->update(['is_deleted' => 1, 'synced' => 0]);
+                InventaireDetail::where('inventaire_id', $inventory->id)->update(['is_deleted' => 1, 'synced' => 0]);
+                $inventory->update(['is_deleted' => 1, 'synced' => 0]);
+            });
 
-
-            DB::commit();
             return response()->json([
                 'status'  => 200,
                 'message' => 'Inventaire supprimé avec succès',
             ], 200);
         } catch (\Throwable $e) {
+            Log::error('Erreur lors de la suppression inventaire :: '.$e->getMessage().'Trace : '.$e->getTraceAsString());
 
-            DB::rollBack();
-            Log::error("Erreur lors de la suppression inventaire :: " . $e->getMessage() . "Trace : " . $e->getTraceAsString());
             return response()->json([
                 'message' => 'Erreur suppression inventaire',
                 'error'   => $e->getMessage(),

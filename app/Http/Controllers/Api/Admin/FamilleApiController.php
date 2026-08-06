@@ -11,23 +11,6 @@ use Illuminate\Support\Facades\Validator;
 
 class FamilleApiController extends Controller
 {
-    public function __construct()
-    {
-        // dispatch data synchronization job for Famille table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Famille::class);
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Famille::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index()
     {
         try {

@@ -11,23 +11,6 @@ use Illuminate\Support\Facades\Auth;
 class FailedAuditLogsController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for Invoice table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            $this->synchSalesAndInvoices();
-        }
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            FailedAuditLog::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index(Request $request)
     {
         $dateR = $this->getDateRange($request);

@@ -28,11 +28,27 @@ class SynchronisationCommand extends Command
      */
     public function handle()
     {
+        $pending = Synchron::query()
+            ->where('name', 'all_tables')
+            ->where(function ($q) {
+                $q->where('status', 'pending')
+                    ->orWhereNull('status');
+            })
+            ->where('created_at', '>', now()->subHours(2))
+            ->exists();
+
+        if ($pending) {
+            $this->warn('Une synchronisation globale est deja en cours.');
+
+            return self::SUCCESS;
+        }
+
         $syncRef = uniqid('sync_');
         $userId = User::query()->value('id');
 
-        if (!$userId) {
+        if (! $userId) {
             $this->error('Synchronisation impossible: aucun utilisateur trouve.');
+
             return self::FAILURE;
         }
 
@@ -43,10 +59,13 @@ class SynchronisationCommand extends Command
             'response' => json_encode([]),
             'synced' => 0,
             'saved_code' => uniqid('sync_'),
+            'status' => 'pending',
         ]);
 
+        // ShouldBeUnique + WithoutOverlapping on SynchAllTablesJob prevent concurrent runs.
         SynchAllTablesJob::dispatch($syncRef);
         $this->info('Synchronisation lancee.');
+
         return self::SUCCESS;
     }
 }

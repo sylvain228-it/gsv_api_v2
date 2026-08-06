@@ -13,13 +13,6 @@ use Spatie\Permission\Models\Permission;
 class RoleController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for User table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Role::class);
-        }
-    }
     public function index()
     {
         try {

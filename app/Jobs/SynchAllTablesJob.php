@@ -3,12 +3,9 @@
 namespace App\Jobs;
 
 use App\Models\AuditLog;
-use App\Models\Synchron;
-use App\Traits\SynchroTableDataIfIsConnectedTraitApi;
-use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Queue\Queueable;
 use App\Models\BrandingColor;
 use App\Models\BrandingInfo;
+use App\Models\Cart;
 use App\Models\Category;
 use App\Models\Client;
 use App\Models\FailedAuditLog;
@@ -23,16 +20,31 @@ use App\Models\Produit;
 use App\Models\Sale;
 use App\Models\SaleDetail;
 use App\Models\Supplyer;
+use App\Models\Synchron;
 use App\Models\User;
+use App\Traits\SynchroTableDataIfIsConnectedTraitApi;
 use Exception;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Log;
-use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 
-class SynchAllTablesJob implements ShouldQueue
+class SynchAllTablesJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable, SynchroTableDataIfIsConnectedTraitApi;
+
+    public const LOCK_KEY = 'sync-all-tables';
+
     protected string $syncRef;
+
+    public int $timeout = 3600;
+
+    public int $tries = 1;
+
+    public int $uniqueFor = 3600;
 
     /**
      * Create a new job instance.
@@ -40,6 +52,23 @@ class SynchAllTablesJob implements ShouldQueue
     public function __construct(string $syncRef)
     {
         $this->syncRef = $syncRef;
+    }
+
+    public function uniqueId(): string
+    {
+        return self::LOCK_KEY;
+    }
+
+    /**
+     * @return array<int, object>
+     */
+    public function middleware(): array
+    {
+        return [
+            (new WithoutOverlapping(self::LOCK_KEY))
+                ->releaseAfter(120)
+                ->expireAfter(3600),
+        ];
     }
 
     /**
@@ -57,6 +86,7 @@ class SynchAllTablesJob implements ShouldQueue
             Supplyer::class,
             Client::class,
             Produit::class,
+            Cart::class,
             Sale::class,
             SaleDetail::class,
             Mouvement::class,
@@ -70,59 +100,53 @@ class SynchAllTablesJob implements ShouldQueue
             AuditLog::class,
             FailedAuditLog::class,
         ];
-        $sync = Synchron::where('reference', $this->syncRef)->first();
-        try {
-            if ($sync) {
-                foreach ($allTableClass as $class) {
-                    try {
-                        /* $response = [
-                           { 'table' => string,
-                            'sent' => boolean,
-                            'received' => boolean,}
-                        ];
-                        */
-                        $toSerResp = $this->sendDataToSynchron($class);
-                        $sync = Synchron::where('reference', $this->syncRef)->first();
-                        $response = json_decode($sync->response ?? '[]', true);
-                        $response[$class][] = ['sent' => $toSerResp];
-                        $sync->response = json_encode($response);
-                        $sync->synced = 0;
-                        $sync->update();
-                        //pause de 100ms pour éviter les conflits de synchronisation
-                        usleep(100000);
 
-                        $fromSerResp = $this->getDataFromServer($class);
-                        $response[$class][] = ['received' => $fromSerResp];
-                        $sync->response = json_encode($response);
-                        $sync->synced = 0;
-                        $sync->update();
-                    } catch (Exception $e) {
-                        if ($sync) {
-                            $response = json_decode($sync->response ?? '[]', true);
-                            $response[$class][] = ['error' => $e->getMessage()];
-                            $sync->response = json_encode($response);
-                            $sync->synced = 0;
-                            $sync->update();
-                        }
-                        Log::error("Erreur lors de la synchronisation de toutes les tables: " . $e->getMessage());
-                    }
-                }
-                $sync->status = "completed";
-                $sync->response = json_encode([$response]);
-                $sync->synced = 0;
-                $sync->update();
-                $this->sendDataToSynchron(Synchron::class);
+        $sync = Synchron::where('reference', $this->syncRef)->first();
+        $response = [];
+
+        try {
+            if (! $sync) {
+                return;
             }
+
+            foreach ($allTableClass as $class) {
+                try {
+                    $toSerResp = $this->sendDataToSynchron($class);
+                    $response[$class][] = ['sent' => $toSerResp];
+                    $sync->response = json_encode($response);
+                    $sync->synced = 0;
+                    $sync->save();
+
+                    usleep(100000);
+
+                    $fromSerResp = $this->getDataFromServer($class);
+                    $response[$class][] = ['received' => $fromSerResp];
+                    $sync->response = json_encode($response);
+                    $sync->synced = 0;
+                    $sync->save();
+                } catch (Exception $e) {
+                    $response[$class][] = ['error' => $e->getMessage()];
+                    $sync->response = json_encode($response);
+                    $sync->synced = 0;
+                    $sync->save();
+                    Log::error('Erreur lors de la synchronisation de toutes les tables: '.$e->getMessage());
+                }
+            }
+
+            $sync->status = 'completed';
+            $sync->response = json_encode($response);
+            $sync->synced = 0;
+            $sync->save();
+            $this->sendDataToSynchron(Synchron::class);
         } catch (Exception $e) {
             if ($sync) {
-                $response = json_decode($sync->response ?? '[]', true);
                 $response['error'] = $e->getMessage();
-                $sync->status = "failed";
+                $sync->status = 'failed';
                 $sync->response = json_encode($response);
                 $sync->synced = 0;
-                $sync->update();
+                $sync->save();
             }
-            Log::error("Erreur lors de la récupération du synchron: " . $e->getMessage());
+            Log::error('Erreur lors de la récupération du synchron: '.$e->getMessage());
         }
     }
 }

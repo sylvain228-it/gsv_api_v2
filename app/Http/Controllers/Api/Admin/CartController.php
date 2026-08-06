@@ -15,25 +15,24 @@ use function Symfony\Component\Clock\now;
 class CartController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
+
+    private function ensureAuthenticated()
     {
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(Cart::class);
+        if (!Auth::check()) {
+            return response()->json([
+                'status' => 401,
+                'success' => false,
+                'message' => 'Unauthorized',
+            ], 401);
         }
-        // log audit
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            Cart::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
+        return null;
     }
+
     public function index()
     {
+        if ($unauthorized = $this->ensureAuthenticated()) {
+            return $unauthorized;
+        }
         try {
             $carts = Cart::with(['user', 'client'])->where('is_deleted', 0)->orderByDesc('id')->get();
             return response()->json([
@@ -52,6 +51,9 @@ class CartController extends Controller
 
     public function show(int $id)
     {
+        if ($unauthorized = $this->ensureAuthenticated()) {
+            return $unauthorized;
+        }
         try {
             $cart = Cart::with(['user', 'client'])->where('is_deleted', 0)->find($id);
             if (!$cart) {
@@ -76,6 +78,9 @@ class CartController extends Controller
 
     public function store(Request $request)
     {
+        if ($unauthorized = $this->ensureAuthenticated()) {
+            return $unauthorized;
+        }
         try {
             $validator = Validator::make($request->all(), [
                 'user_id' => 'required|integer|exists:users,id',
@@ -127,6 +132,9 @@ class CartController extends Controller
 
     public function update(Request $request, int $id)
     {
+        if ($unauthorized = $this->ensureAuthenticated()) {
+            return $unauthorized;
+        }
         try {
             $validator = Validator::make($request->all(), [
                 'user_id' => 'required|integer|exists:users,id',
@@ -190,6 +198,9 @@ class CartController extends Controller
 
     public function destroy(int $id)
     {
+        if ($unauthorized = $this->ensureAuthenticated()) {
+            return $unauthorized;
+        }
         try {
             $cart = Cart::where('is_deleted', 0)->find($id);
             if (!$cart) {

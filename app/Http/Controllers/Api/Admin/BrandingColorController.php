@@ -12,24 +12,6 @@ use Illuminate\Support\Facades\Auth;
 class BrandingColorController extends Controller
 {
     use ApiAppUtilityTrait;
-    public function __construct()
-    {
-        // dispatch data synchronization job for BrandingColor table
-        if (strpos(request()->url(), env('LOCAL_PORT'))) {
-            \App\Jobs\DataSynchronJob::dispatch(BrandingColor::class);
-        }
-        // log audit
-        \App\Jobs\LogAuditJob::dispatch(
-            Auth::id(),
-            'access',
-            BrandingColor::class,
-            null,
-            null,
-            null,
-            request()->url(),
-            request()->method(),
-        );
-    }
     public function index()
     {
         try {

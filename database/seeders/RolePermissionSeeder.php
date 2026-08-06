@@ -128,7 +128,7 @@ class RolePermissionSeeder extends Seeder
                 'name' => 'Batisseur',
                 'saved_code' => rand(1111, 9999) . now(),
                 'status' => 'active',
-                'password' => password_hash("90071230", PASSWORD_BCRYPT),
+                'password' => password_hash("Meilleur123", PASSWORD_BCRYPT),
             ]
         );
         Supplyer::firstOrCreate(

@@ -68,11 +68,11 @@ class AuthApiController extends Controller
 
             if (!$user || !password_verify($request->password, $user->password)) {
                 return response()->json([
-                    'status' => 404,
+                    'status' => 401,
                     'message' => 'Indentifiant ou mot de passe incorrect',
-                ], 404);
+                ], 401);
             } else {
-                $token = $user->createToken('Juna_' . $user->name . '_token')->plainTextToken;
+                $token = $user->createToken('Gsv_' . $user->name . '_token')->plainTextToken;
                 $user->getAllPermissions();
 
                 return response()->json([
@@ -98,10 +98,11 @@ class AuthApiController extends Controller
             // Récupérer l'utilisateur authentifié
             $user = $request->user();
 
-            // Révoquer le token actuel
-            $user->tokens->each(function ($token) {
-                $token->update(['is_deleted' => 1, 'synced' => 0]);
-            });
+            // Révoquer uniquement le token actuel
+            $token = $user->currentAccessToken();
+            if ($token) {
+                $token->delete();
+            }
 
             return response()->json(['status' => 200, 'message' => 'Success'], 200);
         } catch (Exception $e) {
