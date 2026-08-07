@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Client;
 use App\Models\User;
+use App\Traits\ApiAppUtilityTrait;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -12,7 +13,7 @@ use Illuminate\Support\Facades\Validator;
 
 class ClientApiController extends Controller
 {
-
+    use ApiAppUtilityTrait;
     public function index()
     {
         $user = User::find(Auth::id());
@@ -197,7 +198,7 @@ class ClientApiController extends Controller
             $data = $validator->validated();
             $data['saved_code'] = uniqid('cli_');
             Client::create($data);
-
+            $this->dispatchTableSync(Client::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'Client créé avec succès.',
@@ -244,8 +245,9 @@ class ClientApiController extends Controller
                     'message' => 'Client non trouvé',
                 ], 404);
             }
+            $data['synced'] = 0;
             $client->update($data);
-
+            $this->dispatchTableSync(Client::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Client mis à jour avec succès.',
@@ -285,7 +287,7 @@ class ClientApiController extends Controller
                 ], 400);
             }
             $client->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(Client::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Client supprimé avec succès.',

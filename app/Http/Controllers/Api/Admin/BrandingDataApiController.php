@@ -52,12 +52,14 @@ class BrandingDataApiController extends Controller
             ]);
             $brandingData = BrandingInfo::first();
             if ($brandingData) {
+                $data['synced'] = 0;
                 $brandingData->fill($data);
                 $brandingData->update();
                 $statusCode = 200;
                 $message = 'Branding Info mis à jour avec succès.';
             } else {
                 $data['saved_code'] = uniqid('brai_');
+                $data['synced'] = 0;
                 BrandingInfo::updateOrCreate(
                     ['phone' => $data['phone']], // si déjà existant
                     $data
@@ -65,7 +67,7 @@ class BrandingDataApiController extends Controller
                 $statusCode = 201;
                 $message = 'Branding Info créé avec succès.';
             }
-
+            $this->dispatchTableSync(BrandingInfo::class);
             return response()->json([
                 'status' => $statusCode,
                 'message' => $message,

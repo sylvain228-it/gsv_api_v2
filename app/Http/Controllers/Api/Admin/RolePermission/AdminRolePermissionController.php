@@ -51,6 +51,7 @@ class AdminRolePermissionController extends Controller
                 'status' => 201,
                 'message' => 'succuss!',
             ];
+            $this->dispatchTableSync(User::class);
             return response()->json($data, 201);
         } catch (Exception $e) {
             $data = [
@@ -94,10 +95,12 @@ class AdminRolePermissionController extends Controller
                 ->pluck('name')
                 ->toArray();
             $admin->syncPermissions($permissionsNames);
+
             $data = [
                 'status' => 201,
                 'message' => 'succuss!',
             ];
+            $this->dispatchTableSync(Permission::class);
             return response()->json($data, 201);
         } catch (Exception $e) {
             $data = [

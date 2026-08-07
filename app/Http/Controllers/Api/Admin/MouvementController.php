@@ -329,7 +329,7 @@ class MouvementController extends Controller
             ]);
 
             DB::commit();
-
+            $this->dispatchTableSync(Mouvement::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'Mouvement créé avec succès.'

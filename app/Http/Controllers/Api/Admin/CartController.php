@@ -117,6 +117,7 @@ class CartController extends Controller
                 request()->method(),
             );
 
+            $this->dispatchTableSync(Cart::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'Cart créé avec succès.',
@@ -182,7 +183,7 @@ class CartController extends Controller
                 request()->url(),
                 request()->method(),
             );
-
+            $this->dispatchTableSync(Cart::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Cart mis à jour avec succès.',
@@ -220,7 +221,7 @@ class CartController extends Controller
                 request()->method(),
             );
             $cart->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(Cart::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Cart supprimé avec succès.',

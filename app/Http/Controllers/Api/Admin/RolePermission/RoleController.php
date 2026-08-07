@@ -55,6 +55,7 @@ class RoleController extends Controller
             }
 
             $data = ['status' => 201, 'message' => 'Rôle créé avec succès.'];
+            $this->dispatchTableSync(Role::class);
             return response()->json($data, 201);
         } catch (Exception $e) {
             return response()->json(['error' => $e->getMessage()], 500);
@@ -73,6 +74,7 @@ class RoleController extends Controller
             'rolePermissions' => $rolePermissions,
             'message' => 'Success'
         ];
+        $this->dispatchTableSync(Role::class);
         return response()->json($data, 200);
     }
 
@@ -99,6 +101,7 @@ class RoleController extends Controller
                 }
             }
             $data = ['status' => 201, 'message' => 'Rôle mis à jour.'];
+            $this->dispatchTableSync(Role::class);
             return response()->json($data, 201);
         } catch (Exception $e) {
             return response()->json(['error' => $e->getMessage()], 500);
@@ -110,7 +113,7 @@ class RoleController extends Controller
         try {
             $role = Role::where('guard_name', 'web')->where('is_deleted', 0)->find($id);
             $role->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(Role::class);
             return response()->json(['message' => 'Rôle supprimé.'], 200);
         } catch (Exception $e) {
             return response()->json(['error' => $e->getMessage()], 500);

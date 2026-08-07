@@ -302,7 +302,7 @@ class InventoryDetailsController extends Controller
                 ];
             }
         }
-
+        $this->dispatchTableSync(InventaireDetail::class);
         return response()->json([
             'status' => 200,
             'message' => 'Traitement terminé',

@@ -102,7 +102,7 @@ class AuditController extends Controller
         }
 
         $updated = $auditQuery->update(['is_deleted' => 1, 'synced' => 0]);
-
+        $this->dispatchTableSync(AuditLog::class);
         return response()->json([
             'status' => 200,
             'success' => true,
@@ -131,7 +131,7 @@ class AuditController extends Controller
         }
 
         $audit->update(['is_deleted' => 1, 'synced' => 0]);
-
+        $this->dispatchTableSync(AuditLog::class);
         return response()->json([
             'status' => 200,
             'success' => true,

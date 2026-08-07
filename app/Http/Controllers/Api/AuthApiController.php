@@ -148,6 +148,7 @@ class AuthApiController extends Controller
             $user->password = password_hash($request->new_password, PASSWORD_BCRYPT);
             $user->synced = 0;
             $user->save();
+            $this->dispatchTableSync(User::class);
 
             return response()->json([
                 'status' => 200,

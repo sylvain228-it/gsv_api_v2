@@ -26,7 +26,7 @@ class SynchAllTablesController extends Controller
         $pending = Synchron::query()
             ->where('name', 'all_tables')
             ->where(function ($q) {
-                $q->where('status', 'pending')
+                $q->where('status', 'in_progress')
                     ->orWhereNull('status');
             })
             ->where('created_at', '>', now()->subHours(2))
@@ -48,7 +48,7 @@ class SynchAllTablesController extends Controller
                 'response' => json_encode([]),
                 'synced' => 0,
                 'saved_code' => uniqid('sync_'),
-                'status' => 'pending',
+                'status' => 'in_progress',
             ]);
             SynchAllTablesJob::dispatch($syncRef);
 
@@ -58,7 +58,7 @@ class SynchAllTablesController extends Controller
                 'message' => 'Synchronisation lancée.',
             ], 202);
         } catch (Exception $e) {
-            Log::error('Erreur lors du lancement de la synchronisation de toutes les tables: '.$e->getMessage());
+            Log::error('Erreur lors du lancement de la synchronisation de toutes les tables: ' . $e->getMessage());
 
             return response()->json([
                 'status' => 500,
@@ -82,7 +82,7 @@ class SynchAllTablesController extends Controller
                 'status' => 200,
                 'date' => $date,
                 'state' => $status,
-                'message' => 'Last synchron récupéré avec succès.',
+                'message' => 'synchronisation récupérée avec succès.',
             ], 200);
         } catch (Exception $e) {
             return response()->json([

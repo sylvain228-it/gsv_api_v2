@@ -65,7 +65,7 @@ class FailedAuditLogsController extends Controller
             }
         }
 
-
+        $this->dispatchTableSync(FailedAuditLog::class);
         return response()->json([
             'status' => 200,
             'data' => $failedAudits,

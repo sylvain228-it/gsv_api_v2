@@ -48,6 +48,7 @@ class PermissionController extends Controller
 
             Permission::create(['name' => $request->name, 'guard_name' => 'web', 'saved_code' => uniqid('perm_')]);
             $data = ['status' => 201, 'message' => 'Permission créée.', 'permission'];
+            $this->dispatchTableSync(Permission::class);
             return response()->json($data, 201);
         } catch (Exception $e) {
             return response()->json(['error' => $e->getMessage()], 500);
@@ -71,6 +72,7 @@ class PermissionController extends Controller
 
             $permission->update(['name' => $request->name, 'synced' => 0]);
             $data = ['status' => 201, 'message' => 'Permission mise à jour.'];
+            $this->dispatchTableSync(Permission::class);
             return response()->json($data, 201);
         } catch (Exception $e) {
             return response()->json(['error' => $e->getMessage()], 500);
@@ -82,7 +84,7 @@ class PermissionController extends Controller
         try {
             $permission = Permission::where('guard_name', 'web')->where('is_deleted', 0)->find($id);
             $permission->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(Permission::class);
             return response()->json(['message' => 'Permission supprimée.'], 200);
         } catch (Exception $e) {
             return response()->json(['error' => $e->getMessage()], 500);

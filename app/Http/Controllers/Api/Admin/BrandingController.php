@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Log;
 
 class BrandingController extends Controller
 {
+    use \App\Traits\ApiAppUtilityTrait;
     /**
      * Upload files de branding (logo et icône)
      * Les fichiers sont d'abord stockés en tmp, puis enregistrés dans storage
@@ -32,40 +33,40 @@ class BrandingController extends Controller
             ];
 
             // Traiter le logo
-            if ($request->hasFile('logo') && $request->file('logo')->isValid()) {
-                $logoFile = $request->file('logo');
-                $timestamp = time();
+            // if ($request->hasFile('logo') && $request->file('logo')->isValid()) {
+            //     $logoFile = $request->file('logo');
+            //     $timestamp = time();
 
-                // Stocker en tmp
-                $tmpPath = $this->storeInTemp($logoFile, "brand_logo_tmp_{$timestamp}.png");
+            //     // Stocker en tmp
+            //     $tmpPath = $this->storeInTemp($logoFile, "brand_logo_tmp_{$timestamp}.png");
 
-                // Déplacer vers storage permanent
-                $logoStoragePath = $this->moveToStorage($tmpPath, 'branding/logo.png');
+            //     // Déplacer vers storage permanent
+            //     $logoStoragePath = $this->moveToStorage($tmpPath, 'branding/logo.png');
 
-                // Enregistrer en queue pour sync
-                $this->enqueueForSync('logo', $logoStoragePath);
+            //     // Enregistrer en queue pour sync
+            //     $this->enqueueForSync('logo', $logoStoragePath);
 
-                $paths['logo'] = $logoStoragePath;
-                $updated = true;
-            }
+            //     $paths['logo'] = $logoStoragePath;
+            //     $updated = true;
+            // }
 
-            // Traiter l'icône (512x512 max)
-            if ($request->hasFile('icon') && $request->file('icon')->isValid()) {
-                $iconFile = $request->file('icon');
-                $timestamp = time();
+            // // Traiter l'icône (512x512 max)
+            // if ($request->hasFile('icon') && $request->file('icon')->isValid()) {
+            //     $iconFile = $request->file('icon');
+            //     $timestamp = time();
 
-                // Stocker en tmp
-                $tmpPath = $this->storeInTemp($iconFile, "brand_icon_tmp_{$timestamp}.png");
+            //     // Stocker en tmp
+            //     $tmpPath = $this->storeInTemp($iconFile, "brand_icon_tmp_{$timestamp}.png");
 
-                // Déplacer vers storage permanent
-                $iconStoragePath = $this->moveToStorage($tmpPath, 'branding/icon.png');
+            //     // Déplacer vers storage permanent
+            //     $iconStoragePath = $this->moveToStorage($tmpPath, 'branding/icon.png');
 
-                // Enregistrer en queue pour sync
-                $this->enqueueForSync('icon', $iconStoragePath);
+            //     // Enregistrer en queue pour sync
+            //     $this->enqueueForSync('icon', $iconStoragePath);
 
-                $paths['icon'] = $iconStoragePath;
-                $updated = true;
-            }
+            //     $paths['icon'] = $iconStoragePath;
+            //     $updated = true;
+            // }
 
             if (!$updated) {
                 return response()->json([
@@ -81,7 +82,7 @@ class BrandingController extends Controller
                 $branding->logo = $paths['logo'];
             }
             $branding->save();
-
+            $this->dispatchTableSync(BrandingInfo::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Fichiers de branding uploadés avec succès',
@@ -135,41 +136,41 @@ class BrandingController extends Controller
      * Déplacer du dossier tmp vers le storage permanent (public)
      * storage/app/public/branding/
      */
-    private function moveToStorage($tmpPath, $finalPath)
-    {
-        try {
-            if (!file_exists($tmpPath)) {
-                throw new \Exception("Fichier temporaire introuvable: {$tmpPath}");
-            }
+    // private function moveToStorage($tmpPath, $finalPath)
+    // {
+    //     try {
+    //         if (!file_exists($tmpPath)) {
+    //             throw new \Exception("Fichier temporaire introuvable: {$tmpPath}");
+    //         }
 
-            // Créer le répertoire de destination s'il n'existe pas
-            $dir = dirname($finalPath);
-            if (!Storage::disk('public')->exists($dir)) {
-                Storage::disk('public')->makeDirectory($dir, 0755, true);
-            }
+    //         // Créer le répertoire de destination s'il n'existe pas
+    //         $dir = dirname($finalPath);
+    //         if (!Storage::disk('public')->exists($dir)) {
+    //             Storage::disk('public')->makeDirectory($dir, 0755, true);
+    //         }
 
-            // Lire le contenu du fichier temporaire
-            $content = file_get_contents($tmpPath);
-            if ($content === false) {
-                throw new \Exception("Impossible de lire le fichier temporaire");
-            }
+    //         // Lire le contenu du fichier temporaire
+    //         $content = file_get_contents($tmpPath);
+    //         if ($content === false) {
+    //             throw new \Exception("Impossible de lire le fichier temporaire");
+    //         }
 
-            // Écrire dans le storage public
-            $stored = Storage::disk('public')->put($finalPath, $content);
-            if (!$stored) {
-                throw new \Exception("Impossible de stocker le fichier en public");
-            }
+    //         // Écrire dans le storage public
+    //         $stored = Storage::disk('public')->put($finalPath, $content);
+    //         if (!$stored) {
+    //             throw new \Exception("Impossible de stocker le fichier en public");
+    //         }
 
-            // Supprimer le fichier temporaire
-            @unlink($tmpPath);
+    //         // Supprimer le fichier temporaire
+    //         @unlink($tmpPath);
 
-            // Retourner l'URL publique
-            return Storage::disk('public')->url($finalPath);
-        } catch (Exception $e) {
-            Log::error('Error moving file to storage: ' . $e->getMessage());
-            throw $e;
-        }
-    }
+    //         // Retourner l'URL publique
+    //         return Storage::disk('public')->url($finalPath);
+    //     } catch (Exception $e) {
+    //         Log::error('Error moving file to storage: ' . $e->getMessage());
+    //         throw $e;
+    //     }
+    // }
 
     /**
      * Enregistrer le fichier dans la queue de synchronisation

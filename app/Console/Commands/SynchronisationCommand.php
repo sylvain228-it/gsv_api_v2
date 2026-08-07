@@ -31,7 +31,7 @@ class SynchronisationCommand extends Command
         $pending = Synchron::query()
             ->where('name', 'all_tables')
             ->where(function ($q) {
-                $q->where('status', 'pending')
+                $q->where('status', 'in_progress')
                     ->orWhereNull('status');
             })
             ->where('created_at', '>', now()->subHours(2))
@@ -59,7 +59,7 @@ class SynchronisationCommand extends Command
             'response' => json_encode([]),
             'synced' => 0,
             'saved_code' => uniqid('sync_'),
-            'status' => 'pending',
+            'status' => 'in_progress',
         ]);
 
         // ShouldBeUnique + WithoutOverlapping on SynchAllTablesJob prevent concurrent runs.

@@ -79,7 +79,7 @@ class UserApiController extends Controller
             $data['saved_code'] = uniqid('us_');
             $data['password'] = Hash::make($data['password']);
             User::create($data);
-
+            $this->dispatchTableSync(User::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'User créé avec succès.',
@@ -124,9 +124,11 @@ class UserApiController extends Controller
             } else {
                 unset($data['password']);
             }
+            $data['synced'] = 0;
 
             $user->update($data);
 
+            $this->dispatchTableSync(User::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'User mis à jour avec succès.',
@@ -151,7 +153,7 @@ class UserApiController extends Controller
                 ], 404);
             }
             $user->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(User::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'User supprimé avec succès.',

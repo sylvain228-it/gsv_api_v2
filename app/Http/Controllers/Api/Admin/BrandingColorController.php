@@ -77,6 +77,7 @@ class BrandingColorController extends Controller
                     $oldData[$key] = $branding->$key;
                     $newData[$key] = $value;
                 }
+                $data['synced'] = 0;
                 $branding->update($data);
                 $statusCode = 200;
                 $message = 'BrandingColor mis à jour avec succès.';

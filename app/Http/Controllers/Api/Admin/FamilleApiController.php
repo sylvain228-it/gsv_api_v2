@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Validator;
 
 class FamilleApiController extends Controller
 {
+    use \App\Traits\ApiAppUtilityTrait;
     public function index()
     {
         try {
@@ -72,7 +73,7 @@ class FamilleApiController extends Controller
             $data = $validator->validated();
             $data['saved_code'] = uniqid('fam_');
             Famille::create($data);
-
+            $this->dispatchTableSync(Famille::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'Famille créé avec succès.',
@@ -108,10 +109,11 @@ class FamilleApiController extends Controller
                     'message' => 'Famille non trouvé',
                 ], 404);
             }
+            $data = $validator->validated();
 
-
-            $famille->update($validator->validated());
-
+            $data['synced'] = 0;
+            $famille->update($data);
+            $this->dispatchTableSync(Famille::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Famille mis à jour avec succès.',
@@ -143,7 +145,7 @@ class FamilleApiController extends Controller
             }
 
             $famille->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(Famille::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Famille supprimé avec succès.',

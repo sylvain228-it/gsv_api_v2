@@ -74,7 +74,7 @@ class SupplyerApiController extends Controller
             $data = $validator->validated();
             $data['saved_code'] = uniqid('sup_');
             Supplyer::create($data);
-
+            $this->dispatchTableSync(Supplyer::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'Supplyer créé avec succès.',
@@ -112,8 +112,9 @@ class SupplyerApiController extends Controller
                     'message' => 'Fournisseur non trouvé.',
                 ], 404);
             }
+            $data['synced'] = 0;
             $supplyer->update($data);
-
+            $this->dispatchTableSync(Supplyer::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Supplyer mis à jour avec succès.',
@@ -144,7 +145,7 @@ class SupplyerApiController extends Controller
                 ], 400);
             }
             $supplyer->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(Supplyer::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Supplyer supprimé avec succès.',

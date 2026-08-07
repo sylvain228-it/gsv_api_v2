@@ -89,6 +89,7 @@ class CategoryApiController extends Controller
                 request()->url(),
                 request()->method(),
             );
+            $this->dispatchTableSync(Category::class);
 
             return response()->json([
                 'status' => 201,
@@ -136,7 +137,9 @@ class CategoryApiController extends Controller
                 $oldVal[$key] = $category->$key;
                 $newVal[$key] = $value;
             }
-            $category->update($validator->validated());
+            $data = $validator->validated();
+            $data['synced'] = 0;
+            $category->update($data);
             \App\Jobs\LogAuditJob::dispatch(
                 Auth::id(),
                 'update',
@@ -147,7 +150,7 @@ class CategoryApiController extends Controller
                 request()->url(),
                 request()->method(),
             );
-
+            $this->dispatchTableSync(Category::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Catégorie mis à jour avec succès.',
@@ -188,7 +191,7 @@ class CategoryApiController extends Controller
                 request()->method(),
             );
             $category->update(['is_deleted' => 1, 'synced' => 0]);
-
+            $this->dispatchTableSync(Category::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Catégorie supprimée avec succès.',

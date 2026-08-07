@@ -256,6 +256,18 @@ class ProduitApiController extends Controller
                 'date' => now(),
                 'synced'         => 0,
             ]);
+
+            \App\Jobs\LogAuditJob::dispatch(
+                Auth::id(),
+                'create',
+                Produit::class,
+                $produit->id,
+                null,
+                $produit,
+                request()->url(),
+                request()->method(),
+            );
+
             $this->dispatchTableSync(Produit::class);
             return response()->json([
                 'status' => 201,
@@ -327,6 +339,18 @@ class ProduitApiController extends Controller
                     $item['created_at'] = now();
                     $item['updated_at'] = now();
                     $produit = Produit::create($item);
+
+                    \App\Jobs\LogAuditJob::dispatch(
+                        Auth::id(),
+                        'create',
+                        Produit::class,
+                        $produit->id,
+                        null,
+                        $produit,
+                        request()->url(),
+                        request()->method(),
+                    );
+
                     $mouvRef = $this->generateUniqueRefs(Mouvement::class, 'ref', 'MOU');
                     Mouvement::create([
                         'user_id'        => $userId,
@@ -379,6 +403,23 @@ class ProduitApiController extends Controller
             if ($mouv) {
                 $data['stock'] = $produit->stock;
             }
+            $oldVal = [];
+            $newVal = [];
+            foreach ($data as $key => $value) {
+                $oldVal[$key] = $produit->$key;
+                $newVal[$key] = $value;
+            }
+            \App\Jobs\LogAuditJob::dispatch(
+                Auth::id(),
+                'update',
+                Produit::class,
+                $produit->id,
+                $oldVal,
+                $newVal,
+                request()->url(),
+                request()->method(),
+            );
+            $data['synced'] = 0;
             $produit->update($data);
             $this->dispatchTableSync(Produit::class);
 
@@ -408,8 +449,21 @@ class ProduitApiController extends Controller
             $data = $request->validate([
                 'unit' => ['required', 'string', 'max:100']
             ]);
+            $oldVal = ['unit' => $produit->unit];
+            $newVal = ['unit' => $data['unit']];
+            $data['synced'] = 0;
             $produit->update($data);
-
+            \App\Jobs\LogAuditJob::dispatch(
+                Auth::id(),
+                'update',
+                Produit::class,
+                $produit->id,
+                $oldVal,
+                $newVal,
+                request()->url(),
+                request()->method(),
+            );
+            $this->dispatchTableSync(Produit::class);
             return response()->json([
                 'status' => 200,
                 'message' => 'Unité du produit mis à jour avec succès.',
@@ -446,6 +500,17 @@ class ProduitApiController extends Controller
             DB::transaction(function () use ($produit) {
                 $produit->update(['is_deleted' => 1, 'synced' => 0]);
             });
+
+            \App\Jobs\LogAuditJob::dispatch(
+                Auth::id(),
+                'delete',
+                Produit::class,
+                $produit->id,
+                $produit,
+                null,
+                request()->url(),
+                request()->method(),
+            );
 
             $this->dispatchTableSync(Produit::class);
 
