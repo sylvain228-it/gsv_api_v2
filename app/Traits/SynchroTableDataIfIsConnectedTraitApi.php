@@ -293,9 +293,12 @@ trait SynchroTableDataIfIsConnectedTraitApi
             if (! empty($item[$codeKey])) {
                 $relatedId = $relationCache[$relatedClass][$item[$codeKey]]
                     ?? $relatedClass::where('saved_code', $item[$codeKey])->value('id');
-                if ($relatedId) {
-                    $item[$foreignKey] = $relatedId;
+                if (! $relatedId) {
+                    throw new \RuntimeException(
+                        "Sync relation missing for {$tableClass}: {$codeKey}={$item[$codeKey]} (FK {$foreignKey})"
+                    );
                 }
+                $item[$foreignKey] = $relatedId;
             }
             unset($item[$codeKey]);
         }

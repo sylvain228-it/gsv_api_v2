@@ -94,19 +94,9 @@ class LogAuditJob
                 return;
             }
 
-            // Dispatch table sync after mutations only (not access audits).
-            // AuditLog itself is synced by the scheduled full sync to avoid queue flooding.
-            if (
-                $this->action !== 'access'
-                && $this->tableClass
-                && class_exists($this->tableClass)
-                && $this->requestUrl
-            ) {
-                $localPort = config('services.sync.local_port', env('LOCAL_PORT'));
-                if ($localPort && str_contains($this->requestUrl, (string) $localPort)) {
-                    DataSynchronJob::dispatch($this->tableClass);
-                }
-            }
+            // Sync is triggered explicitly by controllers (dispatchTableSync /
+            // synchSalesAndInvoices) so parent→child order is preserved.
+            // Dispatching from here raced with ShouldBeUnique and broke FKs.
         } catch (\Exception $e) {
             Log::error('Failed to log audit: '.$e->getMessage());
         }
