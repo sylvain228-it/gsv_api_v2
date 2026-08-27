@@ -1,10 +1,8 @@
 <?php
 
 use App\Http\Controllers\Api\Admin\AdminDashoardController;
-use App\Http\Controllers\Api\Admin\AjustementController;
 use App\Http\Controllers\Api\Admin\AuditController;
 use App\Http\Controllers\Api\Admin\BrandingColorController;
-use App\Http\Controllers\Api\Admin\BrandingController;
 use App\Http\Controllers\Api\Admin\BrandingDataApiController;
 use App\Http\Controllers\Api\Admin\CartController;
 use App\Http\Controllers\Api\Admin\CategoryApiController;
@@ -13,6 +11,7 @@ use App\Http\Controllers\Api\Admin\FailedAuditLogsController;
 use App\Http\Controllers\Api\Admin\FamilleApiController;
 use App\Http\Controllers\Api\Admin\InventoryController;
 use App\Http\Controllers\Api\Admin\InventoryDetailsController;
+use App\Http\Controllers\Api\Admin\InvoiceController;
 use App\Http\Controllers\Api\Admin\InvoiceSettingsDataApiController;
 use App\Http\Controllers\Api\Admin\MouvementController;
 use App\Http\Controllers\Api\Admin\OrderController;
@@ -22,7 +21,7 @@ use App\Http\Controllers\Api\Admin\RolePermission\PermissionController;
 use App\Http\Controllers\Api\Admin\RolePermission\RoleController;
 use App\Http\Controllers\Api\Admin\SupplyerApiController;
 use App\Http\Controllers\Api\Admin\UserApiController;
-use App\Http\Controllers\Api\Admin\InvoiceController;
+use App\Http\Controllers\Api\Synchron\SynchAllTablesController;
 use Illuminate\Support\Facades\Route;
 
 Route::group(['prefix' => 'admin', 'middleware' => ['auth:sanctum']], function () {
@@ -85,13 +84,6 @@ Route::group(['prefix' => 'admin', 'middleware' => ['auth:sanctum']], function (
     Route::get('get-invoice-info', [InvoiceSettingsDataApiController::class, 'index']);
     Route::post('save-invoice-info', [InvoiceSettingsDataApiController::class, 'storeOrUpdate']);
 
-    // user
-    Route::get('user-info/{id}', [UserApiController::class, 'userInfo']);
-    Route::post('update-user-status/{id}', [UserApiController::class, 'changeStatus']);
-    Route::post('delete-user/{id}', [UserApiController::class, 'deleteUserAccount']);
-
-
-
     // mouvement
     Route::resource('mouvements', MouvementController::class)
         ->except(['create', 'edit'])
@@ -104,11 +96,14 @@ Route::group(['prefix' => 'admin', 'middleware' => ['auth:sanctum']], function (
     Route::get('mouvements-export', [MouvementController::class, 'export']);
 
     // order
+    // 'update' est exclu : OrderController n'a jamais implémenté cette
+    // méthode (les modifications passent par orders-update-status et
+    // assign-order-to-client ci-dessous) — la route resource la déclarait
+    // quand même, ce qui aurait provoqué une erreur fatale si jamais appelée.
     Route::resource('orders', OrderController::class)
-        ->except(['create', 'edit'])
+        ->except(['create', 'edit', 'update'])
         ->middlewareFor(['index', 'show'], 'can:orders.view')
         ->middlewareFor('store', 'can:orders.create')
-        ->middlewareFor('update', 'can:orders.edit')
         ->middlewareFor('destroy', 'can:orders.cancel');
     Route::get('orders-export', [OrderController::class, 'export']);
     Route::get('orders-ref/{ref}', [OrderController::class, 'getByRef']);
@@ -139,7 +134,6 @@ Route::group(['prefix' => 'admin', 'middleware' => ['auth:sanctum']], function (
         ->middlewareFor('update', 'can:inventory.edit')
         ->middlewareFor('destroy', 'can:inventory.delete');
     Route::get('/inventory/details/{id}', [InventoryDetailsController::class, 'index']);
-    Route::post('/inventory/update-stock', [InventoryDetailsController::class, 'updateStock']);
     Route::put('/inventory/inventory/{id}/{detail_id}', [InventoryDetailsController::class, 'detailsInventory']);
     Route::put('/inventory/close/{id}', [InventoryController::class, 'close']);
     Route::put('/inventory/{id}/reopen', [InventoryController::class, 'reopen']);
@@ -147,28 +141,29 @@ Route::group(['prefix' => 'admin', 'middleware' => ['auth:sanctum']], function (
     Route::get('inventory-export', [InventoryController::class, 'export']);
 
     // admin
-    Route::get('admin-roles/{id}', [AdminRolePermissionController::class, 'roles']);
-    Route::get('admin-permissions/{id}', [AdminRolePermissionController::class, 'permissions']);
-    Route::put('update-admin-roles/{id}', [AdminRolePermissionController::class, 'updateRoles']);
+    Route::get('admin-roles/{id}', [AdminRolePermissionController::class, 'roles'])->middleware('can:roles.view');
+    Route::get('admin-permissions/{id}', [AdminRolePermissionController::class, 'permissions'])->middleware('can:permissions.view');
+    Route::put('update-admin-roles/{id}', [AdminRolePermissionController::class, 'updateRoles'])->middleware('can:roles.edit');
     // Route::put('update-admin-permissions/{id}', [AdminRolePermissionController::class, 'updatePermissions']);
 
-
-
-    Route::post('/synchron-all-tables', [App\Http\Controllers\Api\Synchron\SynchAllTablesController::class, 'synchronAllTables']);
-    Route::get('/last-synchron-all-tables', [App\Http\Controllers\Api\Synchron\SynchAllTablesController::class, 'index']);
+    Route::post('/synchron-all-tables', [SynchAllTablesController::class, 'synchronAllTables']);
+    Route::get('/last-synchron-all-tables', [SynchAllTablesController::class, 'index']);
     // role permissions
-    Route::resource('roles', RoleController::class)->except(['create']);
-    Route::resource('permissions', PermissionController::class)->except(['create']);
+    Route::resource('roles', RoleController::class)
+        ->except(['create'])
+        ->middlewareFor(['index', 'show', 'edit'], 'can:roles.view')
+        ->middlewareFor(['store', 'update', 'destroy'], 'can:roles.edit');
+    Route::resource('permissions', PermissionController::class)
+        ->except(['create'])
+        ->middlewareFor('index', 'can:permissions.view')
+        ->middlewareFor(['store', 'update', 'destroy'], 'can:roles.edit');
 
     // audit
-    Route::get("audit-logs", [AuditController::class, 'index']);
-    Route::delete("audit-logs", [AuditController::class, 'destroyByFilter']);
-    Route::delete("audit-logs/{id}", [AuditController::class, 'destroy']);
-    Route::resource("cart", CartController::class)->except(['create', 'edit']);
-    Route::get("failed-audit-logs", [FailedAuditLogsController::class, 'index']);
-
-    // 
-    Route::post('/settings/upload-branding', [BrandingController::class, 'uploadBranding']);
-    Route::get('/branding/sync', [BrandingController::class, 'getBrandingWithSync']);
-    Route::post('/branding/confirm-sync/{syncId}', [BrandingController::class, 'confirmSync']);
+    Route::get('audit-logs', [AuditController::class, 'index']);
+    Route::delete('audit-logs', [AuditController::class, 'destroyByFilter']);
+    Route::delete('audit-logs/{id}', [AuditController::class, 'destroy']);
+    Route::resource('cart', CartController::class)->except(['create', 'edit']);
+    Route::get('failed-audit-logs', [FailedAuditLogsController::class, 'index']);
+    Route::delete('failed-audit-logs/{id}', [FailedAuditLogsController::class, 'destroy']);
+    Route::post('failed-audit-logs/{id}/retry', [FailedAuditLogsController::class, 'retry']);
 });

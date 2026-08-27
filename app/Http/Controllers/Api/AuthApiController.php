@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\LogAuditJob;
 use App\Models\User;
 use App\Traits\ApiAppUtilityTrait;
 use Exception;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Validator;
 class AuthApiController extends Controller
 {
     use ApiAppUtilityTrait;
+
     public function getUserInfo()
     {
         try {
@@ -24,6 +26,7 @@ class AuthApiController extends Controller
                 'userData' => $user,
                 'message' => 'Success',
             ];
+
             // Retournez la réponse JSON avec le bon en-tête
             return response()->json($data, 200);
         } catch (Exception $e) {
@@ -32,6 +35,7 @@ class AuthApiController extends Controller
                 'error' => $e->getMessage(),
                 'message' => "Error ! Quelques choses s'est mal passées.",
             ];
+
             // Retournez la réponse JSON avec le bon en-tête
             return response()->json($jsonData, 500);
         }
@@ -42,10 +46,10 @@ class AuthApiController extends Controller
         try {
             $validator = Validator::make($request->all(), [
                 'login' => ['required', 'string', 'max:20'],
-                'password' => ['required']
+                'password' => ['required'],
             ], [
                 'login.required' => "L'indentifiant est obligatoir",
-                'password.required' => "Mot de passe est obligatoire"
+                'password.required' => 'Mot de passe est obligatoire',
             ]);
             if ($validator->fails()) {
                 return response()->json([
@@ -64,15 +68,13 @@ class AuthApiController extends Controller
                 $user = User::where('phone', $loginInput)->first();
             }
 
-
-
-            if (!$user || !password_verify($request->password, $user->password)) {
+            if (! $user || ! password_verify($request->password, $user->password)) {
                 return response()->json([
                     'status' => 401,
                     'message' => 'Indentifiant ou mot de passe incorrect',
                 ], 401);
             } else {
-                $token = $user->createToken('Gsv_' . $user->name . '_token')->plainTextToken;
+                $token = $user->createToken('Gsv_'.$user->name.'_token')->plainTextToken;
                 $user->getAllPermissions();
 
                 return response()->json([
@@ -91,7 +93,6 @@ class AuthApiController extends Controller
         }
     }
 
-
     public function logout(Request $request)
     {
         try {
@@ -108,9 +109,10 @@ class AuthApiController extends Controller
         } catch (Exception $e) {
             $data = [
                 'status' => 500,
-                'error' => 'Error' . $e->getMessage(),
+                'error' => 'Error'.$e->getMessage(),
                 'message' => "Quelques choses s'est mal passées!",
             ];
+
             return response()->json($data, 500);
         }
     }
@@ -131,14 +133,14 @@ class AuthApiController extends Controller
             }
 
             $user = User::find(Auth::id());
-            if (!$user) {
+            if (! $user) {
                 return response()->json([
                     'status' => 404,
                     'message' => 'Utilisateur introuvable',
                 ], 404);
             }
 
-            if (!Hash::check($request->old_password, $user->password)) {
+            if (! Hash::check($request->old_password, $user->password)) {
                 return response()->json([
                     'status' => 400,
                     'message' => 'Ancien mot de passe incorrect',
@@ -149,6 +151,18 @@ class AuthApiController extends Controller
             $user->synced = 0;
             $user->save();
             $this->dispatchTableSync(User::class);
+            // Ne jamais consigner le mot de passe (ni son hash) dans l'audit —
+            // seul le fait qu'il a changé est pertinent.
+            LogAuditJob::dispatch(
+                Auth::id(),
+                'update',
+                User::class,
+                $user->id,
+                ['password' => '[hidden]'],
+                ['password' => '[changed]'],
+                request()->url(),
+                request()->method(),
+            );
 
             return response()->json([
                 'status' => 200,

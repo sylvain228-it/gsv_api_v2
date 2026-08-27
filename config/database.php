@@ -45,7 +45,7 @@ return [
 
         'sqlite_queue' => [
             'driver' => 'sqlite',
-            'database' => database_path('queue.sqlite'),
+            'database' => env('DB_QUEUE_DATABASE', database_path('queue.sqlite')),
             'prefix' => '',
             'foreign_key_constraints' => true,
             'busy_timeout' => 30000,

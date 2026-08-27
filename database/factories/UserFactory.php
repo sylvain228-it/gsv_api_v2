@@ -2,11 +2,14 @@
 
 namespace Database\Factories;
 
+use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 
 /**
- * @extends \Illuminate\Database\Eloquent\Factories\Factory<\App\Models\User>
+ * @extends Factory<User>
  */
 class UserFactory extends Factory
 {
@@ -23,22 +26,35 @@ class UserFactory extends Factory
     public function definition(): array
     {
         return [
+            'saved_code' => 'usr_'.fake()->unique()->uuid(),
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
-            'phone' => fake()->unique()->phoneNumber(),
-            'email_verified_at' => now(),
+            'phone' => fake()->unique()->numerify('########'),
+            'role' => 'user',
+            'status' => 'active',
             'password' => static::$password ??= password_hash('password', PASSWORD_BCRYPT),
             'remember_token' => Str::random(10),
         ];
     }
 
     /**
-     * Indicate that the model's email address should be unverified.
+     * Give the user the super-admin role, creating it (with every existing
+     * permission) if it doesn't already exist.
      */
-    public function unverified(): static
+    public function admin(): static
     {
-        return $this->state(fn(array $attributes) => [
-            'email_verified_at' => null,
-        ]);
+        return $this->afterCreating(function (User $user) {
+            $role = Role::firstOrCreate(
+                ['name' => 'super-admin', 'guard_name' => 'web'],
+                ['saved_code' => 'rol_'.uniqid()],
+            );
+
+            $allPermissionNames = Permission::where('guard_name', 'web')->pluck('name');
+            if ($allPermissionNames->isNotEmpty()) {
+                $role->syncPermissions($allPermissionNames);
+            }
+
+            $user->assignRole($role);
+        });
     }
 }

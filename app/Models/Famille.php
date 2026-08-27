@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class Famille extends Model
 {
     use HasFactory;
+
     //
     protected $fillable = [
         'name',
@@ -15,11 +16,13 @@ class Famille extends Model
         'synced',
         'color',
         'is_deleted',
+        'version',
 
         'saved_code',
         'created_at',
         'updated_at',
     ];
+
     public function produits()
     {
         return $this->hasMany(Produit::class);

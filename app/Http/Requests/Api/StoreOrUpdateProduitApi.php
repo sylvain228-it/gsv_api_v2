@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api;
 
+use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Log;
@@ -20,7 +21,7 @@ class StoreOrUpdateProduitApi extends FormRequest
     /**
      * Get the validation rules that apply to the request.
      *
-     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array<mixed>|string>
+     * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
     {
@@ -37,21 +38,44 @@ class StoreOrUpdateProduitApi extends FormRequest
             'unit' => 'required|string|max:50',
             'seuil' => 'nullable|integer|min:0',
         ];
-        if ($this->method() == "POST") {
+        if ($this->method() == 'POST') {
+            // Sur un retry idempotent (même saved_code déjà en base), le produit
+            // existant ne doit pas être compté comme un doublon de son propre
+            // code/barcode : on l'exclut de la vérification d'unicité.
+            $clientSavedCode = $this->input('saved_code');
             $rules += [
-                'code' => 'nullable|string|max:100|unique:produits,code',
-                'barcode' => 'nullable|string|max:100|unique:produits,barcode',
+                'code' => [
+                    'nullable', 'string', 'max:100',
+                    $clientSavedCode
+                        ? Rule::unique('produits', 'code')->ignore($clientSavedCode, 'saved_code')
+                        : Rule::unique('produits', 'code'),
+                ],
+                'barcode' => [
+                    'nullable', 'string', 'max:100',
+                    $clientSavedCode
+                        ? Rule::unique('produits', 'barcode')->ignore($clientSavedCode, 'saved_code')
+                        : Rule::unique('produits', 'barcode'),
+                ],
+                // Clé d'idempotence optionnelle générée par le client (offline-first) :
+                // volontairement pas de règle "unique" ici, sinon un retry après timeout
+                // avec le même saved_code échouerait la validation au lieu de renvoyer
+                // l'enregistrement déjà créé (voir ProduitApiController::store()).
+                'saved_code' => 'nullable|string|max:191',
             ];
         }
-        if ($this->method() == "PUT") {
+        if ($this->method() == 'PUT') {
             $rules += [
                 'code' => ['nullable', 'string', 'max:255', Rule::unique('produits', 'code')->ignore($this->id, 'id')],
                 'barcode' => ['nullable', 'numeric', 'digits:8', Rule::unique('produits', 'barcode')->ignore($this->id, 'id')],
+                // Version vue par le client avant modification, pour détecter un conflit
+                // avec une écriture concurrente (voir ProduitApiController::update()).
+                'base_version' => 'nullable|integer|min:1',
             ];
         }
 
         return $rules;
     }
+
     public function messages(): array
     {
         return [
@@ -69,13 +93,15 @@ class StoreOrUpdateProduitApi extends FormRequest
             'barcode.unique' => 'Le code-barres doit être unique.',
         ];
     }
+
     public function failedValidation(Validator $validator)
     {
         Log::error('Validation failed', [
             'errors' => $validator->errors()->all(),
             'input' => $this->all(),
         ]);
-        return  response()->json([
+
+        return response()->json([
             'status' => 422,
             'errors' => $validator->errors(),
             'message' => 'La validation a échoué.',

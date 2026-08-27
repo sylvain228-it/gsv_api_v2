@@ -2,51 +2,44 @@
 
 namespace App\Traits;
 
-use App\Models\Category;
-use App\Models\Client;
-use App\Models\Famille;
+use App\Jobs\DataSynchronJob;
 use App\Models\Invoice;
 use App\Models\InvoiceDetail;
 use App\Models\Mouvement;
 use App\Models\Produit;
 use App\Models\Sale;
 use App\Models\SaleDetail;
-use App\Models\Supplyer;
+use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
-
 
 trait ApiAppUtilityTrait
 {
-
-
-    function uploadFile(Request $request, string $inputName, string $inputData, string $path, $oldPath = null): string
+    public function uploadFile(Request $request, string $inputName, string $inputData, string $path, $oldPath = null): string
     {
-        if (!empty($request->{$inputData})) {
-            if ($inputName != "") {
-                $fileName = "media_" . Str::random(8) . '_' . $request->{$inputName};
+        if (! empty($request->{$inputData})) {
+            if ($inputName != '') {
+                $fileName = 'media_'.Str::random(8).'_'.$request->{$inputName};
             } else {
                 $fileName = Str::random(8);
             }
-            $filePath = public_path($path . '/' . $fileName);
+            $filePath = public_path($path.'/'.$fileName);
 
-            if ($oldPath != null && $oldPath != "assets/avatar-1.png" && $oldPath != "default/share_link.png") {
+            if ($oldPath != null && $oldPath != 'assets/avatar-1.png' && $oldPath != 'default/share_link.png') {
                 if (file_exists($oldPath)) {
                     unlink($oldPath);
                 }
             }
             file_put_contents($filePath, base64_decode($request->{$inputData}));
 
-
-            return $path . '/' . $fileName;
+            return $path.'/'.$fileName;
         }
 
         return '';
     }
 
-
-    function normalizePhoneNumber(string $input): ?string
+    public function normalizePhoneNumber(string $input): ?string
     {
         // Supprimer espaces, tirets, parenthèses
         $number = preg_replace('/[\s\-\(\)]/', '', $input);
@@ -56,7 +49,7 @@ trait ApiAppUtilityTrait
 
         // Vérifier si le reste fait bien 8 chiffres
         if (preg_match('/^\d{8}$/', $number)) {
-            return '+228' . $number;
+            return '+228'.$number;
         }
 
         return null;
@@ -67,8 +60,10 @@ trait ApiAppUtilityTrait
     {
         $date = date('Ymd');
         $count = $model::whereDate('created_at', $date)->count() + 1;
-        return $prefix . '-' . $date . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
+
+        return $prefix.'-'.$date.'-'.str_pad($count, 4, '0', STR_PAD_LEFT);
     }
+
     public function generateUniqueRefs($model, $column, $prefix)
     {
         $maxAttempts = 100;
@@ -77,7 +72,7 @@ trait ApiAppUtilityTrait
             $gen = $this->generateRefs($model, $prefix);
 
             // Vérifier l'unicité
-            if (!$model::where($column, $gen)->first()) {
+            if (! $model::where($column, $gen)->first()) {
                 return $gen;
             }
 
@@ -86,7 +81,7 @@ trait ApiAppUtilityTrait
         }
 
         // Fallback: numéro fortement aléatoire
-        return $prefix . '-' . time() . '-' . rand(1000, 9999);
+        return $prefix.'-'.time().'-'.rand(1000, 9999);
     }
 
     public function updateProductStock($prodId, $mouvType, $quantity)
@@ -136,7 +131,7 @@ trait ApiAppUtilityTrait
         throw new \InvalidArgumentException('Type de mouvement invalide');
     }
 
-    // 
+    //
 
     public function checkInternetConnectivity()
     {
@@ -162,6 +157,18 @@ trait ApiAppUtilityTrait
 
         return false;
     }
+
+    // Vrai si $user porte le rôle super-admin et qu'aucun autre utilisateur ne le porte —
+    // sert à bloquer les actions qui laisseraient le système sans aucun super-admin.
+    public function isLastSuperAdmin(User $user): bool
+    {
+        if (! $user->hasRole('super-admin')) {
+            return false;
+        }
+
+        return User::role('super-admin')->count() === 1;
+    }
+
     public function isLocalInstance(): bool
     {
         $localPort = config('services.sync.local_port', env('LOCAL_PORT'));
@@ -176,7 +183,7 @@ trait ApiAppUtilityTrait
         }
 
         foreach ($tableClasses as $tableClass) {
-            \App\Jobs\DataSynchronJob::dispatch($tableClass);
+            DataSynchronJob::dispatch($tableClass);
         }
     }
 
@@ -202,9 +209,9 @@ trait ApiAppUtilityTrait
             $endDate = $defaultDateR['end_date'];
         }
         $keyword = $request->input('keyword');
-        if ($keyword && !empty($keyword)) {
+        if ($keyword && ! empty($keyword)) {
             $dateRange = $this->parseKeyWordToDate($keyword);
-            if (!$dateRange) {
+            if (! $dateRange) {
                 return null;
             }
             $startDate = $dateRange[0];
@@ -218,19 +225,20 @@ trait ApiAppUtilityTrait
         if ($endDateInput) {
             $endDate = $endDateInput;
         }
-        if (!$startDate && !$endDate) {
+        if (! $startDate && ! $endDate) {
             return null;
-        } else if (!$startDate && $endDate) {
+        } elseif (! $startDate && $endDate) {
             // start date = end date - 1 month
-            $startDate = \Carbon\Carbon::parse($endDate)->subMonth()->startOfDay();
-        } else if ($startDate && !$endDate) {
+            $startDate = Carbon::parse($endDate)->subMonth()->startOfDay();
+        } elseif ($startDate && ! $endDate) {
             // end date = start date + 1 month
-            $endDate = \Carbon\Carbon::parse($startDate)->addMonth()->endOfDay();
+            $endDate = Carbon::parse($startDate)->addMonth()->endOfDay();
         }
         // check dates format
         try {
-            $startDate = \Carbon\Carbon::parse($startDate)->startOfDay();
-            $endDate = \Carbon\Carbon::parse($endDate)->endOfDay();
+            $startDate = Carbon::parse($startDate)->startOfDay();
+            $endDate = Carbon::parse($endDate)->endOfDay();
+
             return [
                 'start_date' => $startDate,
                 'end_date' => $endDate,
@@ -239,6 +247,7 @@ trait ApiAppUtilityTrait
             return null;
         }
     }
+
     public function getDefaultDateRange()
     {
         return [
@@ -246,6 +255,7 @@ trait ApiAppUtilityTrait
             'end_date' => now()->copy()->endOfDay(),
         ];
     }
+
     public function parseKeyWordToDate($keyword)
     {
         $today = now();

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class Supplyer extends Model
 {
     use HasFactory;
+
     //
     protected $fillable = [
         'name',
@@ -16,6 +17,7 @@ class Supplyer extends Model
         'adresse',
         'synced',
         'is_deleted',
+        'version',
 
         'saved_code',
         'created_at',

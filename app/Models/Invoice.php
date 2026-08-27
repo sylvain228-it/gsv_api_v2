@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Invoice extends Model
 {
-    use SoftDeletes;
+    use HasFactory, SoftDeletes;
+
     protected $fillable = [
         'sale_id',
         'client_id',
@@ -29,6 +31,7 @@ class Invoice extends Model
         'type',
         'synced',
         'is_deleted',
+        'version',
 
         'pay_mod',
         'delev_add',
@@ -37,19 +40,23 @@ class Invoice extends Model
         'created_at',
         'updated_at',
     ];
+
     // Invoice hasMany InvoiceDetail
     public function details()
     {
         return $this->hasMany(InvoiceDetail::class);
     }
+
     public function sale()
     {
         return $this->belongsTo(Sale::class);
     }
+
     public function client()
     {
         return $this->belongsTo(Client::class, 'client_id');
     }
+
     public function user()
     {
         return $this->belongsTo(User::class, 'user_id');

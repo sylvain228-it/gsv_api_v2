@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\LogAuditJob;
 use App\Models\Inventaire;
 use App\Models\Mouvement;
 use App\Models\Produit;
@@ -17,10 +18,11 @@ use Illuminate\Support\Facades\Validator;
 class MouvementController extends Controller
 {
     use ApiAppUtilityTrait;
+
     public function index(Request $request)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('mouvements.view')) {
+        if (! $user->can('mouvements.view')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -42,6 +44,7 @@ class MouvementController extends Controller
             if ($isAll == 1) {
                 $mouvs = (clone $mouvBaseQuery)->orderByDesc('id')->get();
                 $searchResultCount = $mouvCount;
+
                 return response()->json([
                     'status' => 200,
                     'data' => $mouvs,
@@ -64,7 +67,7 @@ class MouvementController extends Controller
                 $totalOutValue = (clone $mouvQuery)->where('type', 'out')->sum(DB::raw('unit_price * quantity'));
                 $totalRevenu = (clone $mouvQuery)->where('type', 'out')->sum(DB::raw('unit_price * quantity'));
                 $mouvs = $mouvQuery->paginate($rowPerPage);
-            } else if ($dateR != null && $query == null) {
+            } elseif ($dateR != null && $query == null) {
                 $mouvQuery = (clone $mouvBaseQuery)
                     ->when($filterkeyword != null, function ($query) use ($filterkeyword) {
                         return $query->where('type', $filterkeyword);
@@ -76,7 +79,7 @@ class MouvementController extends Controller
                 $totalOutValue = (clone $mouvQuery)->where('type', 'out')->sum(DB::raw('unit_price * quantity'));
                 $totalRevenu = (clone $mouvQuery)->where('type', 'out')->sum(DB::raw('unit_price * quantity'));
                 $mouvs = $mouvQuery->paginate($rowPerPage);
-            } else if ($dateR == null && $query != null) {
+            } elseif ($dateR == null && $query != null) {
                 $mouvQuery = (clone $mouvBaseQuery)
                     ->when($filterkeyword != null, function ($query) use ($filterkeyword) {
                         return $query->where('type', $filterkeyword);
@@ -125,8 +128,8 @@ class MouvementController extends Controller
             //     }
             // }
 
-
             $mouvs->load('produit');
+
             return response()->json([
                 'status' => 200,
                 'data' => $mouvs,
@@ -135,9 +138,9 @@ class MouvementController extends Controller
                 'search_result_count' => $searchResultCount,
                 'total_in_value' => $totalInValue,
                 'total_out_value' => $totalOutValue,
-                'date_range' => $dateR
+                'date_range' => $dateR,
             ]);
-        } catch (\Exception $e) {
+        } catch (Exception $e) {
             DB::rollBack();
 
             return response()->json([
@@ -146,10 +149,11 @@ class MouvementController extends Controller
             ], 500);
         }
     }
+
     public function export(Request $request)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('mouvements.export') && !$user->can('data.export')) {
+        if (! $user->can('mouvements.export') && ! $user->can('data.export')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -166,14 +170,14 @@ class MouvementController extends Controller
                     ->when($filterkeyword != null, function ($query) use ($filterkeyword) {
                         return $query->where('type', $filterkeyword);
                     })->orderByDesc('id')->get();
-            } else if ($dateR != null && $query == null) {
+            } elseif ($dateR != null && $query == null) {
                 $mouvs = Mouvement::where('is_deleted', 0)
                     ->when($filterkeyword != null, function ($query) use ($filterkeyword) {
                         return $query->where('type', $filterkeyword);
                     })
                     ->whereBetween('date', [$dateR['start_date'], $dateR['end_date']])
                     ->orderByDesc('id')->get();
-            } else if ($dateR == null && $query != null) {
+            } elseif ($dateR == null && $query != null) {
                 $mouvs = Mouvement::where('is_deleted', 0)
                     ->when($filterkeyword != null, function ($query) use ($filterkeyword) {
                         return $query->where('type', $filterkeyword);
@@ -201,11 +205,12 @@ class MouvementController extends Controller
             }
 
             $mouvs->load(['produit', 'user']);
+
             return response()->json([
                 'status' => 200,
                 'data' => $mouvs,
             ]);
-        } catch (\Exception $e) {
+        } catch (Exception $e) {
             DB::rollBack();
 
             return response()->json([
@@ -214,10 +219,11 @@ class MouvementController extends Controller
             ], 500);
         }
     }
+
     public function show(string $id)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('mouvements.view')) {
+        if (! $user->can('mouvements.view')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -226,7 +232,7 @@ class MouvementController extends Controller
         }
 
         $mouv = Mouvement::where('is_deleted', 0)->with('produit')->find($id);
-        if (!$mouv) {
+        if (! $mouv) {
             return response()->json([
                 'status' => 404,
                 'error' => 'Mouvement non trouvé',
@@ -242,15 +248,16 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Impossible de trouver cet élément.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Impossible de trouver cet élément.',
             ], 500);
         }
     }
+
     public function store(Request $request)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('mouvements.create')) {
+        if (! $user->can('mouvements.create')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -258,13 +265,34 @@ class MouvementController extends Controller
             ], 403);
         }
 
+        // Vérifié avant la validation : sur un retry idempotent (même
+        // saved_code), le mouvement existe déjà et ne doit pas ré-appliquer
+        // son effet sur le stock une seconde fois.
+        $clientSavedCode = $request->input('saved_code');
+        if ($clientSavedCode) {
+            $existing = Mouvement::where('saved_code', $clientSavedCode)->first();
+            if ($existing) {
+                return response()->json([
+                    'status' => 201,
+                    'message' => 'Mouvement créé avec succès.',
+                    'data' => [
+                        'id' => $existing->id,
+                        'old_stock' => $existing->old_stock,
+                        'new_stock' => $existing->new_stock,
+                    ],
+                ], 201);
+            }
+        }
+
         $validator = Validator::make($request->all(), [
-            'produit_id'     => 'required|integer|exists:produits,id',
-            'type'           => 'required|string|in:in,out,ajust',
-            'quantity'       => 'required|numeric',
-            'motif'          => 'nullable|string',
-            'date'           => 'required|date',
-            'user_id'        => 'required|integer|exists:users,id',
+            'produit_id' => 'required|integer|exists:produits,id',
+            'type' => 'required|string|in:in,out,ajust',
+            'quantity' => 'required|numeric',
+            'motif' => 'nullable|string',
+            'date' => 'required|date',
+            'user_id' => 'required|integer|exists:users,id',
+            // Clé d'idempotence optionnelle générée par le client (offline-first).
+            'saved_code' => 'nullable|string|max:191',
         ]);
         if ($validator->fails()) {
             return response()->json([
@@ -273,9 +301,10 @@ class MouvementController extends Controller
             ], 422);
         }
         $data = $validator->validated();
+        unset($data['saved_code']);
         $allowSymbols = ['+', '-'];
         $rawQuantity = $request->input('quantity');
-        if ($data['type'] === "ajust" && !in_array(substr((string) $rawQuantity, 0, 1), $allowSymbols)) {
+        if ($data['type'] === 'ajust' && ! in_array(substr((string) $rawQuantity, 0, 1), $allowSymbols)) {
             return response()->json([
                 'status' => 422,
                 'error' => 'Pour les ajustements, la quantité doit commencer par + ou -',
@@ -287,8 +316,9 @@ class MouvementController extends Controller
 
         try {
             $produit = Produit::where('id', $data['produit_id'])->lockForUpdate()->first();
-            if (!$produit) {
+            if (! $produit) {
                 DB::rollBack();
+
                 return response()->json([
                     'status' => 404,
                     'error' => 'Produit non trouvé',
@@ -298,6 +328,7 @@ class MouvementController extends Controller
 
             if ($data['type'] === 'out' && $produit->stock < $data['quantity']) {
                 DB::rollBack();
+
                 return response()->json([
                     'status' => 422,
                     'error' => 'Stock insuffisant',
@@ -313,28 +344,44 @@ class MouvementController extends Controller
                 : abs((int) $data['quantity']);
 
             $ref = $this->generateUniqueRefs(Mouvement::class, 'ref', 'MOU');
-            Mouvement::create([
-                'saved_code'    => uniqid('mouv_'),
-                'user_id'        => $data['user_id'],
-                'produit_id'     => $data['produit_id'],
-                'type'           => $data['type'],
-                'ref'            => $ref,
-                'quantity'       => $qtyToStore,
-                'unit_price'   => $data['type'] == 'out' ? $produit->price : $produit->purchase_price,
-                'old_stock'      => $oldStock,
-                'new_stock'      => $newStock,
-                'motif'          => $data['motif'],
+            $mouvement = Mouvement::create([
+                'saved_code' => $clientSavedCode ?: uniqid('mouv_'),
+                'user_id' => $data['user_id'],
+                'produit_id' => $data['produit_id'],
+                'type' => $data['type'],
+                'ref' => $ref,
+                'quantity' => $qtyToStore,
+                'unit_price' => $data['type'] == 'out' ? $produit->price : $produit->purchase_price,
+                'old_stock' => $oldStock,
+                'new_stock' => $newStock,
+                'motif' => $data['motif'],
                 'date' => $data['date'],
-                'synced'         => 0,
+                'synced' => 0,
             ]);
 
             DB::commit();
             $this->dispatchTableSync(Mouvement::class);
+            LogAuditJob::dispatch(
+                Auth::id(),
+                'create',
+                Mouvement::class,
+                $mouvement->id,
+                null,
+                $mouvement,
+                request()->url(),
+                request()->method(),
+            );
+
             return response()->json([
                 'status' => 201,
-                'message' => 'Mouvement créé avec succès.'
+                'message' => 'Mouvement créé avec succès.',
+                'data' => [
+                    'id' => $mouvement->id,
+                    'old_stock' => $mouvement->old_stock,
+                    'new_stock' => $mouvement->new_stock,
+                ],
             ], 201);
-        } catch (\Exception $e) {
+        } catch (Exception $e) {
             DB::rollBack();
 
             return response()->json([
@@ -347,7 +394,7 @@ class MouvementController extends Controller
     public function mouvementsByProduct(string $produit_id)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('mouvements.view')) {
+        if (! $user->can('mouvements.view')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -368,15 +415,16 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Une erreur est survenue lors de la récupération des mouvements.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Une erreur est survenue lors de la récupération des mouvements.',
             ], 500);
         }
     }
+
     public function mouvementsByProductAfterOrEqualLastInventory(string $produit_id, string $inventaireId)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('mouvements.view')) {
+        if (! $user->can('mouvements.view')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -385,7 +433,7 @@ class MouvementController extends Controller
         }
 
         $inv = Inventaire::find($inventaireId);
-        if (!$inv) {
+        if (! $inv) {
             return response()->json([
                 'status' => 404,
                 'message' => 'Inventaire non trouvé.',
@@ -407,15 +455,16 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Une erreur est survenue lors de la récupération des mouvements.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Une erreur est survenue lors de la récupération des mouvements.',
             ], 500);
         }
     }
+
     public function allMouvementsAfterOrEqualLastInventory(string $inventaireId)
     {
         $user = User::find(Auth::id());
-        if (!$user || !$user->can('mouvements.view')) {
+        if (! $user || ! $user->can('mouvements.view')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -424,7 +473,7 @@ class MouvementController extends Controller
         }
 
         $inv = Inventaire::find($inventaireId);
-        if (!$inv) {
+        if (! $inv) {
             return response()->json([
                 'status' => 404,
                 'message' => 'Inventaire non trouvé.',
@@ -445,8 +494,8 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Une erreur est survenue lors de la récupération des mouvements.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Une erreur est survenue lors de la récupération des mouvements.',
             ], 500);
         }
     }

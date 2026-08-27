@@ -27,6 +27,7 @@ class ProduitResource extends JsonResource
             'category_id' => $this->category_id,
             'supplyer_id' => $this->supplyer_id,
             'user_id' => $this->user_id,
+            'version' => $this->version,
             // Données calculées (une seule fois) — appeler les méthodes pour éviter
             // que Laravel les considère comme des relations
             'initStock' => $this->initStock(),

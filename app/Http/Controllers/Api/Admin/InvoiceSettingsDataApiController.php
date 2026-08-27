@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\LogAuditJob;
 use App\Models\InvoiceSetting;
 use App\Traits\ApiAppUtilityTrait;
 use Exception;
@@ -13,10 +14,12 @@ use Illuminate\Support\Facades\Validator;
 class InvoiceSettingsDataApiController extends Controller
 {
     use ApiAppUtilityTrait;
+
     public function index()
     {
         try {
             $invSettings = InvoiceSetting::first();
+
             return response()->json([
                 'status' => 200,
                 'data' => $invSettings,
@@ -25,12 +28,11 @@ class InvoiceSettingsDataApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Une erreur est survenue lors de la récupération des Invoice settingss.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Une erreur est survenue lors de la récupération des Invoice settingss.',
             ], 500);
         }
     }
-
 
     public function storeOrUpdate(Request $request)
     {
@@ -48,24 +50,46 @@ class InvoiceSettingsDataApiController extends Controller
             return response()->json([
                 'status' => 422,
                 'errors' => $validator->errors(),
-                'message' => "Validation des données échouée.",
+                'message' => 'Validation des données échouée.',
             ], 422);
         }
         try {
             $data = $validator->validated();
             $inv = InvoiceSetting::first();
             if ($inv) {
+                $oldValues = $inv->getAttributes();
                 $data['synced'] = 0;
                 $inv->fill($data);
                 $inv->update();
+                LogAuditJob::dispatch(
+                    Auth::id(),
+                    'update',
+                    InvoiceSetting::class,
+                    $inv->id,
+                    $oldValues,
+                    $inv,
+                    request()->url(),
+                    request()->method(),
+                );
             } else {
                 $data['saved_code'] = uniqid('invs_');
                 $data['synced'] = 0;
-                $invoiceSet = new InvoiceSetting();
+                $invoiceSet = new InvoiceSetting;
                 $invoiceSet->fill($data);
                 $invoiceSet->save();
+                LogAuditJob::dispatch(
+                    Auth::id(),
+                    'create',
+                    InvoiceSetting::class,
+                    $invoiceSet->id,
+                    null,
+                    $invoiceSet,
+                    request()->url(),
+                    request()->method(),
+                );
             }
             $this->dispatchTableSync(InvoiceSetting::class);
+
             return response()->json([
                 'status' => 200,
                 'message' => 'Invoice settings enregistré avec succès.',
@@ -73,7 +97,7 @@ class InvoiceSettingsDataApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
+                'error' => 'Error: '.$e->getMessage(),
                 'message' => "Échec de l'enregistrement des données.",
             ], 500);
         }

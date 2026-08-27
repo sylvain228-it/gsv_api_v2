@@ -17,7 +17,7 @@ return new class extends Migration
             $table->string('name');
             $table->text('description')->nullable();
             $table->string('saved_code')->nullable();
-            $table->string('color')->default();
+            $table->string('color')->default('#000000');
 
             // Champs de synchronisation
             $table->boolean('synced')->default(0);

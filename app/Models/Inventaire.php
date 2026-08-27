@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Inventaire extends Model
 {
-    use SoftDeletes;
-    //
+    use HasFactory, SoftDeletes;
+
     protected $fillable = [
         'reference',
         'name',
@@ -25,10 +26,12 @@ class Inventaire extends Model
         'created_at',
         'updated_at',
     ];
+
     public function details()
     {
         return $this->hasMany(InventaireDetail::class, 'inventaire_id');
     }
+
     public function user()
     {
         return $this->belongsTo(User::class);

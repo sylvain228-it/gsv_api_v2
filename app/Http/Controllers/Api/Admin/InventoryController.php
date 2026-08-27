@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\LogAuditJob;
 use App\Models\Inventaire;
 use App\Models\InventaireDetail;
 use App\Models\Mouvement;
@@ -22,13 +23,14 @@ use function Symfony\Component\Clock\now;
 class InventoryController extends Controller
 {
     use ApiAppUtilityTrait;
+
     /**
      * Display a listing of the resource.
      */
     public function index()
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.view')) {
+        if (! $user->can('inventory.view')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -37,16 +39,18 @@ class InventoryController extends Controller
         }
 
         $data = Inventaire::where('is_deleted', 0)->with('user')->orderBy('created_at', 'desc')->get();
+
         return response()->json([
             'status' => 200,
             'data' => $data,
             'message' => 'Liste des inventaires récupérée avec succès.',
         ], 200);
     }
+
     public function export()
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.export') && !$user->can('data.export')) {
+        if (! $user->can('inventory.export') && ! $user->can('data.export')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -58,6 +62,7 @@ class InventoryController extends Controller
             ->with(['user', 'details.produit'])
             ->orderBy('created_at', 'desc')
             ->get();
+
         return response()->json([
             'status' => 200,
             'data' => $data,
@@ -71,7 +76,7 @@ class InventoryController extends Controller
     public function store(Request $request)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.create')) {
+        if (! $user->can('inventory.create')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -79,11 +84,31 @@ class InventoryController extends Controller
             ], 403);
         }
 
+        // Vérifié avant la validation : sur un retry idempotent (même
+        // saved_code), l'inventaire (et ses lignes de détail) existe déjà et
+        // ne doit pas être recréé — la `reference` du retry échouerait sinon
+        // la règle `unique` avant même d'atteindre ce court-circuit.
+        $clientSavedCode = $request->input('saved_code');
+        if ($clientSavedCode) {
+            $existing = Inventaire::where('saved_code', $clientSavedCode)->first();
+            if ($existing) {
+                return response()->json([
+                    'status' => 201,
+                    'message' => 'Inventaire créé avec succès',
+                    'data' => $existing,
+                ], 201);
+            }
+        }
+
         $validator = Validator::make($request->all(), [
-            'name'        => 'required|string|max:255',
-            'reference'   => 'required|string|unique:inventaires,reference',
+            'name' => 'required|string|max:255',
+            'reference' => 'required|string|unique:inventaires,reference',
             'description' => 'nullable|string',
-            'date'        => 'required|date',
+            'date' => 'required|date',
+            // Clé d'idempotence optionnelle générée par le client (offline-first) :
+            // évite de recréer un inventaire (et ses centaines de lignes de détail)
+            // sur un retry après timeout réseau.
+            'saved_code' => 'nullable|string|max:191',
         ]);
         if ($validator->fails()) {
             return response()->json([
@@ -101,13 +126,13 @@ class InventoryController extends Controller
              * 1. Création inventaire
              * ========================= */
             $inventory = Inventaire::create([
-                'saved_code'  => uniqid('inv_'),
-                'name'        => $request->name,
-                'reference'   => $request->reference,
+                'saved_code' => $clientSavedCode ?: uniqid('inv_'),
+                'name' => $request->name,
+                'reference' => $request->reference,
                 'description' => $request->description,
-                'date'        => $request->date,
-                'user_id'     => Auth::id(),
-                'synced'      => 0,
+                'date' => $request->date,
+                'user_id' => Auth::id(),
+                'synced' => 0,
             ]);
 
             /** =========================
@@ -198,27 +223,27 @@ class InventoryController extends Controller
                 $ecartValeur = 0 - $valeurSysteme;
 
                 $rows[] = [
-                    'saved_code'        => uniqid('invd_'),
-                    'inventaire_id'     => $inventory->id,
-                    'user_id'           => $userId,
-                    'famille_id'        => $product->famille_id,
-                    'category_id'       => $product->category_id,
-                    'produit_id'        => $product->id,
-                    'produit_code'      => $product->code,
-                    'total_in'          => $totalIn,
-                    'total_out'         => $totalOut,
-                    'stock_initial'     => $productInitialStock,
-                    'stock_systeme'     => $stockSysteme,
-                    'stock_physique'    => 0,
-                    'ecart'             => $ecart,
-                    'status'            => 'inventory',
-                    'valeur_systeme'    => $valeurSysteme,
-                    'valeur_physique'   => 0,
-                    'ecart_valeur'      => $ecartValeur,
-                    'synced'            => 0,
-                    'is_deleted'        => 0,
-                    'created_at'        => $now,
-                    'updated_at'        => $now,
+                    'saved_code' => uniqid('invd_'),
+                    'inventaire_id' => $inventory->id,
+                    'user_id' => $userId,
+                    'famille_id' => $product->famille_id,
+                    'category_id' => $product->category_id,
+                    'produit_id' => $product->id,
+                    'produit_code' => $product->code,
+                    'total_in' => $totalIn,
+                    'total_out' => $totalOut,
+                    'stock_initial' => $productInitialStock,
+                    'stock_systeme' => $stockSysteme,
+                    'stock_physique' => 0,
+                    'ecart' => $ecart,
+                    'status' => 'inventory',
+                    'valeur_systeme' => $valeurSysteme,
+                    'valeur_physique' => 0,
+                    'ecart_valeur' => $ecartValeur,
+                    'synced' => 0,
+                    'is_deleted' => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
                 ];
             }
 
@@ -228,26 +253,38 @@ class InventoryController extends Controller
 
             DB::commit();
 
+            LogAuditJob::dispatch(
+                Auth::id(),
+                'create',
+                Inventaire::class,
+                $inventory->id,
+                null,
+                $inventory,
+                request()->url(),
+                request()->method(),
+            );
+
             if (method_exists($this, 'dispatchTableSync')) {
                 $this->dispatchTableSync(Inventaire::class, InventaireDetail::class);
             }
 
             return response()->json([
-                'status'    => 201,
-                'message'   => 'Inventaire créé avec succès',
+                'status' => 201,
+                'message' => 'Inventaire créé avec succès',
+                'data' => $inventory,
             ], 201);
         } catch (Exception $e) {
 
             DB::rollBack();
-            Log::error("Error occurred while recording inventory and inventory details: " . $e->getMessage());
+            Log::error('Error occurred while recording inventory and inventory details: '.$e->getMessage());
+
             return response()->json([
-                'status'  => 500,
+                'status' => 500,
                 'message' => 'Erreur création inventaire',
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
-
 
     /**
      * Display the specified resource.
@@ -255,7 +292,7 @@ class InventoryController extends Controller
     public function show(string $id)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.view')) {
+        if (! $user->can('inventory.view')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -265,12 +302,13 @@ class InventoryController extends Controller
 
         // get inventaire by id
         $data = Inventaire::where('is_deleted', 0)->find($id);
-        if (!$data) {
+        if (! $data) {
             return response()->json([
                 'status' => 404,
                 'message' => 'Inventaire non trouvé.',
             ], 404);
         }
+
         return response()->json([
             'status' => 200,
             'data' => $data,
@@ -284,7 +322,7 @@ class InventoryController extends Controller
     public function update(Request $request, string $id)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.edit')) {
+        if (! $user->can('inventory.edit')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -293,17 +331,17 @@ class InventoryController extends Controller
         }
 
         $inventory = Inventaire::where('is_deleted', 0)->find($id);
-        if (!$inventory) {
+        if (! $inventory) {
             return response()->json([
                 'status' => 404,
                 'message' => 'Inventaire non trouvé.',
             ], 404);
         }
         $validator = Validator::make($request->all(), [
-            'name'        => 'required|string|max:255',
-            'reference'   => 'required|string|unique:inventaires,reference,' . $id,
+            'name' => 'required|string|max:255',
+            'reference' => 'required|string|unique:inventaires,reference,'.$id,
             'description' => 'nullable|string',
-            'date'        => 'required|date',
+            'date' => 'required|date',
         ]);
         if ($validator->fails()) {
             return response()->json([
@@ -313,28 +351,40 @@ class InventoryController extends Controller
             ], 422);
         }
         try {
+            $oldVal = $inventory->only(['name', 'reference', 'description', 'date']);
             $inventory->update([
-                'name'        => $request->name,
-                'reference'   => $request->reference,
+                'name' => $request->name,
+                'reference' => $request->reference,
                 'description' => $request->description,
-                'date'        => $request->date,
-                'user_id'     => Auth::id(),
-                'synced'      => 0,
+                'date' => $request->date,
+                'user_id' => Auth::id(),
+                'synced' => 0,
             ]);
+
+            LogAuditJob::dispatch(
+                Auth::id(),
+                'update',
+                Inventaire::class,
+                $inventory->id,
+                $oldVal,
+                $inventory->only(['name', 'reference', 'description', 'date']),
+                request()->url(),
+                request()->method(),
+            );
 
             if (method_exists($this, 'dispatchTableSync')) {
                 $this->dispatchTableSync(Inventaire::class);
             }
 
             return response()->json([
-                'status'    => 200,
-                'message'   => 'Inventaire modifié avec succès',
+                'status' => 200,
+                'message' => 'Inventaire modifié avec succès',
             ], 200);
         } catch (Exception $e) {
             return response()->json([
-                'status'  => 500,
+                'status' => 500,
                 'message' => 'Erreur modification inventaire',
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -342,7 +392,7 @@ class InventoryController extends Controller
     public function reopen(string $id)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.edit')) {
+        if (! $user->can('inventory.edit')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -351,7 +401,7 @@ class InventoryController extends Controller
         }
 
         $inventory = Inventaire::where('is_deleted', 0)->find($id);
-        if (!$inventory) {
+        if (! $inventory) {
             return response()->json([
                 'status' => 404,
                 'message' => 'Inventaire non trouvé.',
@@ -365,11 +415,23 @@ class InventoryController extends Controller
             ], 400);
         }
 
+        $oldStatus = $inventory->status;
         $inventory->update([
             'status' => 'in_progress',
             'synced' => 0,
             'user_id' => Auth::id(),
         ]);
+
+        LogAuditJob::dispatch(
+            Auth::id(),
+            'update',
+            Inventaire::class,
+            $inventory->id,
+            ['status' => $oldStatus],
+            ['status' => $inventory->status],
+            request()->url(),
+            request()->method(),
+        );
 
         if (method_exists($this, 'dispatchTableSync')) {
             $this->dispatchTableSync(Inventaire::class);
@@ -384,7 +446,7 @@ class InventoryController extends Controller
     public function close(Request $request, int $id)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.close')) {
+        if (! $user->can('inventory.close')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -393,9 +455,9 @@ class InventoryController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'status'        => 'required|in:completed',
-            'observations'  => 'nullable|string',
-            'end_date'      => 'required',
+            'status' => 'required|in:completed',
+            'observations' => 'nullable|string',
+            'end_date' => 'required',
         ]);
         if ($validator->fails()) {
             return response()->json([
@@ -406,7 +468,7 @@ class InventoryController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($request, $id) {
+            $mouvCreated = DB::transaction(function () use ($request, $id) {
                 $inventory = Inventaire::where('is_deleted', 0)->where('id', $id)
                     ->where('status', '!=', 'completed')
                     ->first();
@@ -427,51 +489,54 @@ class InventoryController extends Controller
 
                 $inventory->update([
                     'observations' => $request->observations,
-                    'end_date'     => $request->end_date,
-                    'synced'       => 0,
-                    'user_id'     => Auth::id(),
+                    'end_date' => $request->end_date,
+                    'synced' => 0,
+                    'user_id' => Auth::id(),
                 ]);
 
                 $details = InventaireDetail::where('inventaire_id', $id)->where('is_deleted', 0)->get();
+                $mouv = [];
+                $stockUpdates = [];
 
                 foreach ($details as $detail) {
                     $product = Produit::where('id', $detail->produit_id)->lockForUpdate()->first();
                     if ($product) {
-                        Mouvement::create([
-                            'saved_code'     => uniqid('mouv_'),
-                            'produit_id'     => $detail->produit_id,
-                            'type'           => 'inventory',
-                            'ref'            => 'INV_'.$inventory->id,
-                            'quantity'       => $detail->stock_physique,
-                            'old_stock'      => $product->stock,
-                            'new_stock'      => $detail->stock_physique,
-                            'unit_price'    => $product->purchase_price,
-                            'unit'          =>  $product->unit,
-                            'motif'          => "Inventaire : {$inventory->reference}",
+                        $mouv[] = Mouvement::create([
+                            'saved_code' => uniqid('mouv_'),
+                            'produit_id' => $detail->produit_id,
+                            'type' => 'inventory',
+                            'ref' => 'INV_'.$inventory->id,
+                            'quantity' => $detail->stock_physique,
+                            'old_stock' => $product->stock,
+                            'new_stock' => $detail->stock_physique,
+                            'unit_price' => $product->purchase_price,
+                            'unit' => $product->unit,
+                            'motif' => "Inventaire : {$inventory->reference}",
                             'date' => $inventory->end_date,
-                            'user_id'        => Auth::id(),
-                            'synced'         => 0,
+                            'user_id' => Auth::id(),
+                            'synced' => 0,
                         ]);
 
                         if ($detail->ecart != 0) {
                             $oldStock = $product->stock;
-                            $signedQty = ($detail->ecart > 0 ? '+' : '') . $detail->ecart;
+                            $signedQty = ($detail->ecart > 0 ? '+' : '').$detail->ecart;
                             $newStock = $this->updateProductStock($product->id, 'ajust', $signedQty);
-                            Mouvement::create([
-                                'saved_code'     => uniqid('mouv_'),
-                                'produit_id'     => $detail->produit_id,
-                                'type'           => 'ajust',
-                                'ref'            => 'INV_'.$inventory->id.'_AD',
-                                'unit'          =>  $product->unit,
-                                'quantity'       => $detail->ecart,
-                                'old_stock'      => $oldStock,
-                                'new_stock'      => $newStock,
-                                'unit_price'    => $product->purchase_price,
-                                'motif'          => "Ajustement d'inventaire : {$inventory->reference}",
+                            $mouv[] = Mouvement::create([
+                                'saved_code' => uniqid('mouv_'),
+                                'produit_id' => $detail->produit_id,
+                                'type' => 'ajust',
+                                'ref' => 'INV_'.$inventory->id.'_AD',
+                                'unit' => $product->unit,
+                                'quantity' => $detail->ecart,
+                                'old_stock' => $oldStock,
+                                'new_stock' => $newStock,
+                                'unit_price' => $product->purchase_price,
+                                'motif' => "Ajustement d'inventaire : {$inventory->reference}",
                                 'date' => $inventory->end_date,
-                                'user_id'        => Auth::id(),
-                                'synced'         => 0,
+                                'user_id' => Auth::id(),
+                                'synced' => 0,
                             ]);
+                            $stockUpdates[] = ['produit_id' => $product->id, 'new_stock' => $newStock];
                         }
                     }
                 }
@@ -479,11 +544,43 @@ class InventoryController extends Controller
                 $inventory->status = 'completed';
                 $inventory->synced = 0;
                 $inventory->update();
+
+                return [
+                    'inventoryId' => $inventory->id,
+                    'mouv' => $mouv,
+                    'stockUpdates' => $stockUpdates,
+                ];
             });
 
+            LogAuditJob::dispatch(
+                Auth::id(),
+                'update',
+                Inventaire::class,
+                $mouvCreated['inventoryId'],
+                ['status' => 'in_progress'],
+                ['status' => 'completed'],
+                request()->url(),
+                request()->method(),
+            );
+
+            if ($mouvCreated['mouv'] !== []) {
+                $mouvIds = array_map(fn ($m) => $m->id, $mouvCreated['mouv']);
+                LogAuditJob::dispatch(
+                    Auth::id(),
+                    'create',
+                    Mouvement::class,
+                    $mouvIds,
+                    null,
+                    $mouvCreated['mouv'],
+                    request()->url(),
+                    request()->method(),
+                );
+            }
+
             return response()->json([
-                'status'  => 200,
+                'status' => 200,
                 'message' => 'Inventaire clôturé avec succès',
+                'stock_updates' => $mouvCreated['stockUpdates'],
             ], 200);
         } catch (HttpResponseException $e) {
             throw $e;
@@ -491,9 +588,9 @@ class InventoryController extends Controller
             Log::error('Erreur clôture inventaire: '.$e->getMessage().'Trace : '.$e->getTraceAsString());
 
             return response()->json([
-                'status'  => 500,
+                'status' => 500,
                 'message' => 'Erreur clôture inventaire',
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -504,7 +601,7 @@ class InventoryController extends Controller
     public function destroy(int $id)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.delete')) {
+        if (! $user->can('inventory.delete')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -523,9 +620,13 @@ class InventoryController extends Controller
             ], 404);
         }
 
+        $inventoryForAudit = $inventory->replicate();
+        $inventoryForAudit->setRelations($inventory->getRelations());
+
         try {
-            DB::transaction(function () use ($inventory) {
+            $mouvCreated = DB::transaction(function () use ($inventory) {
                 $details = $inventory->details()->get();
+                $mouv = [];
 
                 if ($inventory->status === 'completed') {
                     $ref = 'INV_'.$inventory->id;
@@ -535,22 +636,22 @@ class InventoryController extends Controller
                         if ($product && $detail->ecart != 0) {
                             $oldStock = $product->stock;
                             $reverseEcart = -$detail->ecart;
-                            $signedQty = ($reverseEcart > 0 ? '+' : '') . $reverseEcart;
+                            $signedQty = ($reverseEcart > 0 ? '+' : '').$reverseEcart;
                             $newStock = $this->updateProductStock($product->id, 'ajust', $signedQty);
-                            Mouvement::create([
-                                'saved_code'     => uniqid('mouv_'),
-                                'produit_id'     => $detail->produit_id,
-                                'type'           => 'ajust',
-                                'ref'            => 'INV_'.$inventory->id.'_AD',
-                                'quantity'       => $reverseEcart,
-                                'unit'          =>  $product->unit,
-                                'old_stock'      => $oldStock,
-                                'new_stock'      => $newStock,
-                                'unit_price'    => $product->purchase_price,
-                                'motif'          => "Annulation ajustement d'inventaire : {$inventory->reference}",
+                            $mouv[] = Mouvement::create([
+                                'saved_code' => uniqid('mouv_'),
+                                'produit_id' => $detail->produit_id,
+                                'type' => 'ajust',
+                                'ref' => 'INV_'.$inventory->id.'_AD',
+                                'quantity' => $reverseEcart,
+                                'unit' => $product->unit,
+                                'old_stock' => $oldStock,
+                                'new_stock' => $newStock,
+                                'unit_price' => $product->purchase_price,
+                                'motif' => "Annulation ajustement d'inventaire : {$inventory->reference}",
                                 'date' => now(),
-                                'user_id'        => Auth::id(),
-                                'synced'         => 0,
+                                'user_id' => Auth::id(),
+                                'synced' => 0,
                             ]);
                         }
                     }
@@ -558,10 +659,37 @@ class InventoryController extends Controller
 
                 InventaireDetail::where('inventaire_id', $inventory->id)->update(['is_deleted' => 1, 'synced' => 0]);
                 $inventory->update(['is_deleted' => 1, 'synced' => 0]);
+
+                return $mouv;
             });
 
+            LogAuditJob::dispatch(
+                Auth::id(),
+                'delete',
+                Inventaire::class,
+                $inventoryForAudit->id,
+                $inventoryForAudit,
+                null,
+                request()->url(),
+                request()->method(),
+            );
+
+            if ($mouvCreated !== []) {
+                $mouvIds = array_map(fn ($m) => $m->id, $mouvCreated);
+                LogAuditJob::dispatch(
+                    Auth::id(),
+                    'create',
+                    Mouvement::class,
+                    $mouvIds,
+                    null,
+                    $mouvCreated,
+                    request()->url(),
+                    request()->method(),
+                );
+            }
+
             return response()->json([
-                'status'  => 200,
+                'status' => 200,
                 'message' => 'Inventaire supprimé avec succès',
             ], 200);
         } catch (\Throwable $e) {
@@ -569,7 +697,7 @@ class InventoryController extends Controller
 
             return response()->json([
                 'message' => 'Erreur suppression inventaire',
-                'error'   => $e->getMessage(),
+                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -577,7 +705,7 @@ class InventoryController extends Controller
     public function report(int $inventoryId)
     {
         $user = User::find(Auth::id());
-        if (!$user->can('inventory.report')) {
+        if (! $user->can('inventory.report')) {
             return response()->json([
                 'status' => 403,
                 'success' => false,
@@ -586,12 +714,13 @@ class InventoryController extends Controller
         }
 
         $inventoryDetails = InventaireDetail::where('inventaire_id', $inventoryId)->where('is_deleted', 0)->with('produit')->get();
-        if (!$inventoryDetails) {
+        if (! $inventoryDetails) {
             return response()->json([
                 'status' => 404,
                 'message' => 'Inventaire non trouvé.',
             ], 404);
         }
+
         return response()->json([
             'status' => 200,
             'details' => $inventoryDetails,

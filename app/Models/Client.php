@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Client extends Model
 {
-    //
+    use HasFactory;
+
     protected $fillable = [
         'name',
         'user_id',
@@ -16,6 +18,7 @@ class Client extends Model
         'type',
         'synced',
         'is_deleted',
+        'version',
 
         'saved_code',
         'created_at',
@@ -26,6 +29,7 @@ class Client extends Model
     {
         return $this->hasMany(Sale::class);
     }
+
     public function invoices()
     {
         return $this->hasMany(Invoice::class);

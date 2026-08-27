@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class Category extends Model
 {
     use HasFactory;
+
     //
     protected $fillable = [
         'famille_id',
@@ -16,15 +17,18 @@ class Category extends Model
         'description',
         'synced',
         'is_deleted',
+        'version',
 
         'saved_code',
         'created_at',
         'updated_at',
     ];
+
     public function famille()
     {
         return $this->belongsTo(Famille::class);
     }
+
     public function produits()
     {
         return $this->hasMany(Produit::class);

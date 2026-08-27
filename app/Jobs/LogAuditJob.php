@@ -2,12 +2,21 @@
 
 namespace App\Jobs;
 
-use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Queue\Queueable;
+use App\Models\AuditLog;
+use App\Models\FailedAuditLog;
+use App\Models\User;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Support\Facades\Log;
 
-class LogAuditJob implements ShouldQueue
+/**
+ * Volontairement synchrone (pas de ShouldQueue) : le serveur tourne comme
+ * processus local sans worker de file d'attente supervisé — un job mis en
+ * file ici ne s'exécuterait jamais. ::dispatch(...) (fourni par Dispatchable)
+ * exécute donc directement handle() dans la requête courante.
+ */
+class LogAuditJob
 {
-    use Queueable;
+    use Dispatchable;
 
     protected $userId;
 
@@ -48,7 +57,7 @@ class LogAuditJob implements ShouldQueue
         try {
             $payload = [
                 'user_id' => $this->userId,
-                'username' => $this->userId ? \App\Models\User::find($this->userId)?->name : 'Unknown User',
+                'username' => $this->userId ? User::find($this->userId)?->name : 'Unknown User',
                 'action' => $this->action,
                 'saved_code' => uniqid('audit_'),
                 'table_class' => $this->tableClass ?? '',
@@ -65,7 +74,25 @@ class LogAuditJob implements ShouldQueue
                 }
             }
 
-            \App\Models\AuditLog::create($payload);
+            try {
+                AuditLog::create($payload);
+            } catch (\Exception $e) {
+                FailedAuditLog::create([
+                    'user_id' => $payload['user_id'],
+                    'username' => $payload['username'],
+                    'action' => $payload['action'],
+                    'error_message' => $e->getMessage(),
+                    'request_url' => $payload['request_url'],
+                    'method' => $payload['method'],
+                    'table_class' => $payload['table_class'],
+                    'record_id' => $payload['record_id'],
+                    'old_values' => $payload['old_values'],
+                    'new_values' => $payload['new_values'],
+                    'saved_code' => uniqid('fail_'),
+                ]);
+
+                return;
+            }
 
             // Dispatch table sync after mutations only (not access audits).
             // AuditLog itself is synced by the scheduled full sync to avoid queue flooding.
@@ -81,7 +108,7 @@ class LogAuditJob implements ShouldQueue
                 }
             }
         } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error('Failed to log audit: ' . $e->getMessage());
+            Log::error('Failed to log audit: '.$e->getMessage());
         }
     }
 
@@ -125,7 +152,8 @@ class LogAuditJob implements ShouldQueue
         }
 
         if (is_array($recordId)) {
-            $allScalars = collect($recordId)->every(fn($item) => is_scalar($item));
+            $allScalars = collect($recordId)->every(fn ($item) => is_scalar($item));
+
             return $allScalars ? implode(',', $recordId) : json_encode($recordId);
         }
 

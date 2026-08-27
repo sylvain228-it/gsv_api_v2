@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\LogAuditJob;
 use App\Models\Cart;
 use App\Traits\ApiAppUtilityTrait;
 use Exception;
@@ -18,13 +19,14 @@ class CartController extends Controller
 
     private function ensureAuthenticated()
     {
-        if (!Auth::check()) {
+        if (! Auth::check()) {
             return response()->json([
                 'status' => 401,
                 'success' => false,
                 'message' => 'Unauthorized',
             ], 401);
         }
+
         return null;
     }
 
@@ -35,6 +37,7 @@ class CartController extends Controller
         }
         try {
             $carts = Cart::with(['user', 'client'])->where('is_deleted', 0)->orderByDesc('id')->get();
+
             return response()->json([
                 'status' => 200,
                 'data' => $carts,
@@ -43,8 +46,8 @@ class CartController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Une erreur est survenue lors de la récupération du contenu panier.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Une erreur est survenue lors de la récupération du contenu panier.',
             ], 500);
         }
     }
@@ -56,12 +59,13 @@ class CartController extends Controller
         }
         try {
             $cart = Cart::with(['user', 'client'])->where('is_deleted', 0)->find($id);
-            if (!$cart) {
+            if (! $cart) {
                 return response()->json([
                     'status' => 404,
                     'message' => 'Cart non trouvée',
                 ], 404);
             }
+
             return response()->json([
                 'status' => 200,
                 'data' => $cart,
@@ -70,8 +74,8 @@ class CartController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Impossible de trouver le Cart.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Impossible de trouver le Cart.',
             ], 500);
         }
     }
@@ -82,16 +86,32 @@ class CartController extends Controller
             return $unauthorized;
         }
         try {
+            // Vérifié avant la validation : sur un retry idempotent (même
+            // saved_code), l'enregistrement existe déjà et ne doit pas être
+            // recréé.
+            $clientSavedCode = $request->input('saved_code');
+            if ($clientSavedCode) {
+                $existing = Cart::where('saved_code', $clientSavedCode)->first();
+                if ($existing) {
+                    return response()->json([
+                        'status' => 201,
+                        'message' => 'Cart créé avec succès.',
+                    ], 201);
+                }
+            }
+
             $validator = Validator::make($request->all(), [
                 'user_id' => 'required|integer|exists:users,id',
                 'client_id' => 'nullable|integer|exists:clients,id',
                 'content' => 'required|string',
-                'discount'     => 'nullable|numeric',
-                'other_fees'     => 'nullable|numeric',
+                'discount' => 'nullable|numeric',
+                'other_fees' => 'nullable|numeric',
                 'other_fees_description' => 'nullable|string',
                 'date' => 'nullable|string',
                 'due_date' => 'nullable|string',
-                'pay_type'     => 'required|string',
+                'pay_type' => 'required|string',
+                // Clé d'idempotence optionnelle générée par le client (offline-first).
+                'saved_code' => 'nullable|string|max:191',
             ]);
             if ($validator->fails()) {
                 return response()->json([
@@ -102,11 +122,12 @@ class CartController extends Controller
             }
 
             $data = $validator->validated();
-            $data['saved_code'] = uniqid('cat_'); // generate unique saved_code
+            unset($data['saved_code']);
+            $data['saved_code'] = $clientSavedCode ?: uniqid('cat_');
             $data['created_at'] = $data['created_at'] ?? now();
             $cart = Cart::create($data);
             // log audit
-            \App\Jobs\LogAuditJob::dispatch(
+            LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
                 Cart::class,
@@ -118,6 +139,7 @@ class CartController extends Controller
             );
 
             $this->dispatchTableSync(Cart::class);
+
             return response()->json([
                 'status' => 201,
                 'message' => 'Cart créé avec succès.',
@@ -125,8 +147,8 @@ class CartController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Échec de la création du Cart.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Échec de la création du Cart.',
             ], 500);
         }
     }
@@ -141,12 +163,12 @@ class CartController extends Controller
                 'user_id' => 'required|integer|exists:users,id',
                 'client_id' => 'nullable|integer|exists:clients,id',
                 'content' => 'required|string',
-                'discount'     => 'nullable|numeric',
-                'other_fees'     => 'nullable|numeric',
+                'discount' => 'nullable|numeric',
+                'other_fees' => 'nullable|numeric',
                 'other_fees_description' => 'nullable|string',
                 'date' => 'nullable|string',
                 'due_date' => 'nullable|string',
-                'pay_type'     => 'required|string',
+                'pay_type' => 'required|string',
             ]);
             if ($validator->fails()) {
                 return response()->json([
@@ -156,15 +178,12 @@ class CartController extends Controller
                 ], 422);
             }
             $cart = Cart::where('is_deleted', 0)->find($id);
-            if (!$cart) {
+            if (! $cart) {
                 return response()->json([
                     'status' => 404,
                     'message' => 'Cart non trouvée',
                 ], 404);
             }
-
-
-
 
             $oldVal = [];
             $newVal = [];
@@ -172,8 +191,8 @@ class CartController extends Controller
                 $oldVal[$key] = $cart->$key;
                 $newVal[$key] = $value;
             }
-            $cart->update($validator->validated());
-            \App\Jobs\LogAuditJob::dispatch(
+            $cart->update($validator->validated() + ['synced' => 0]);
+            LogAuditJob::dispatch(
                 Auth::id(),
                 'update',
                 Cart::class,
@@ -184,6 +203,7 @@ class CartController extends Controller
                 request()->method(),
             );
             $this->dispatchTableSync(Cart::class);
+
             return response()->json([
                 'status' => 200,
                 'message' => 'Cart mis à jour avec succès.',
@@ -191,8 +211,8 @@ class CartController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Échec de la mise à jour du Cart.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Échec de la mise à jour du Cart.',
             ], 500);
         }
     }
@@ -204,13 +224,13 @@ class CartController extends Controller
         }
         try {
             $cart = Cart::where('is_deleted', 0)->find($id);
-            if (!$cart) {
+            if (! $cart) {
                 return response()->json([
                     'status' => 404,
                     'message' => 'Cart non trouvée',
                 ], 404);
             }
-            \App\Jobs\LogAuditJob::dispatch(
+            LogAuditJob::dispatch(
                 Auth::id(),
                 'delete',
                 Cart::class,
@@ -222,6 +242,7 @@ class CartController extends Controller
             );
             $cart->update(['is_deleted' => 1, 'synced' => 0]);
             $this->dispatchTableSync(Cart::class);
+
             return response()->json([
                 'status' => 200,
                 'message' => 'Cart supprimé avec succès.',
@@ -229,8 +250,8 @@ class CartController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: ' . $e->getMessage(),
-                'message' => "Échec de la suppression du Cart.",
+                'error' => 'Error: '.$e->getMessage(),
+                'message' => 'Échec de la suppression du Cart.',
             ], 500);
         }
     }
