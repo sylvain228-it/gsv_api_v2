@@ -61,6 +61,16 @@ trait SynchroTableDataIfIsConnectedTraitApi
 
     public function sendDataToSynchron(string $tableClass)
     {
+        return $this->sendDataToSynchronInternal($tableClass, strict: false);
+    }
+
+    public function sendDataToSynchronStrict(string $tableClass): void
+    {
+        $this->sendDataToSynchronInternal($tableClass, strict: true);
+    }
+
+    private function sendDataToSynchronInternal(string $tableClass, bool $strict)
+    {
         Log::info('Starting data synchronization for table: '.$tableClass);
 
         $totalSent = 0;
@@ -104,6 +114,13 @@ trait SynchroTableDataIfIsConnectedTraitApi
                         'message' => $data['message'] ?? null,
                     ]);
 
+                    if ($strict) {
+                        throw new \RuntimeException(
+                            'Failed to sync data to server for table: '.$tableClass
+                            .': '.($data['message'] ?? 'unknown error')
+                        );
+                    }
+
                     return $totalSent > 0;
                 }
 
@@ -111,9 +128,26 @@ trait SynchroTableDataIfIsConnectedTraitApi
                     'http_status' => $response->status(),
                 ]);
 
+                if ($strict) {
+                    throw new \RuntimeException(
+                        'Failed to synchronize data to server for table: '.$tableClass
+                        .' (HTTP '.$response->status().')'
+                    );
+                }
+
                 return $totalSent > 0;
+            } catch (\RuntimeException $e) {
+                throw $e;
             } catch (\Exception $e) {
                 Log::error('Failed to send data to server for table: '.$tableClass.'. Error: '.$e->getMessage());
+
+                if ($strict) {
+                    throw new \RuntimeException(
+                        'Failed to send data to server for table: '.$tableClass.'. Error: '.$e->getMessage(),
+                        0,
+                        $e
+                    );
+                }
 
                 return $totalSent > 0;
             }

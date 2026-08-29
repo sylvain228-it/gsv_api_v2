@@ -248,7 +248,7 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Impossible de trouver cet élément.',
             ], 500);
         }
@@ -360,7 +360,6 @@ class MouvementController extends Controller
             ]);
 
             DB::commit();
-            $this->dispatchTableSync(Mouvement::class);
             LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
@@ -371,6 +370,8 @@ class MouvementController extends Controller
                 request()->url(),
                 request()->method(),
             );
+            $this->dispatchTableSync(Produit::class);
+            $this->dispatchTableSync(Mouvement::class);
 
             return response()->json([
                 'status' => 201,
@@ -415,7 +416,7 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des mouvements.',
             ], 500);
         }
@@ -455,7 +456,7 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des mouvements.',
             ], 500);
         }
@@ -494,7 +495,7 @@ class MouvementController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des mouvements.',
             ], 500);
         }

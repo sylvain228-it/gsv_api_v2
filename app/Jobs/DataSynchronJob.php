@@ -13,6 +13,8 @@ class DataSynchronJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable, SynchroTableDataIfIsConnectedTraitApi;
 
+    public const LOCAL_TO_SERVER_SYNC_LOCK = 'local-to-server-sync';
+
     public const LOCK_PREFIX = 'sync-table-';
 
     protected $tableClass;
@@ -45,10 +47,8 @@ class DataSynchronJob implements ShouldBeUnique, ShouldQueue
      */
     public function middleware(): array
     {
-        $key = self::LOCK_PREFIX.class_basename($this->tableClass);
-
         return [
-            (new WithoutOverlapping($key))
+            (new WithoutOverlapping(self::LOCAL_TO_SERVER_SYNC_LOCK))
                 ->releaseAfter(60)
                 ->expireAfter(600),
         ];
@@ -73,7 +73,7 @@ class DataSynchronJob implements ShouldBeUnique, ShouldQueue
         try {
             $this->getDataFromServer($this->tableClass);
             usleep(100000);
-            $this->sendDataToSynchron($this->tableClass);
+            $this->sendDataToSynchronStrict($this->tableClass);
         } catch (Throwable $e) {
             if ($this->isDatabaseLocked($e)) {
                 if ($this->attempts() >= $this->tries) {

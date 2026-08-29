@@ -3,6 +3,8 @@
 namespace App\Traits;
 
 use App\Jobs\DataSynchronJob;
+use App\Jobs\SyncTableGroupJob;
+use App\Models\Client;
 use App\Models\Invoice;
 use App\Models\InvoiceDetail;
 use App\Models\Mouvement;
@@ -20,11 +22,11 @@ trait ApiAppUtilityTrait
     {
         if (! empty($request->{$inputData})) {
             if ($inputName != '') {
-                $fileName = 'media_'.Str::random(8).'_'.$request->{$inputName};
+                $fileName = 'media_' . Str::random(8) . '_' . $request->{$inputName};
             } else {
                 $fileName = Str::random(8);
             }
-            $filePath = public_path($path.'/'.$fileName);
+            $filePath = public_path($path . '/' . $fileName);
 
             if ($oldPath != null && $oldPath != 'assets/avatar-1.png' && $oldPath != 'default/share_link.png') {
                 if (file_exists($oldPath)) {
@@ -33,7 +35,7 @@ trait ApiAppUtilityTrait
             }
             file_put_contents($filePath, base64_decode($request->{$inputData}));
 
-            return $path.'/'.$fileName;
+            return $path . '/' . $fileName;
         }
 
         return '';
@@ -49,7 +51,7 @@ trait ApiAppUtilityTrait
 
         // Vérifier si le reste fait bien 8 chiffres
         if (preg_match('/^\d{8}$/', $number)) {
-            return '+228'.$number;
+            return '+228' . $number;
         }
 
         return null;
@@ -61,7 +63,7 @@ trait ApiAppUtilityTrait
         $date = date('Ymd');
         $count = $model::whereDate('created_at', $date)->count() + 1;
 
-        return $prefix.'-'.$date.'-'.str_pad($count, 4, '0', STR_PAD_LEFT);
+        return $prefix . '-' . $date . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
     }
 
     public function generateUniqueRefs($model, $column, $prefix)
@@ -81,7 +83,7 @@ trait ApiAppUtilityTrait
         }
 
         // Fallback: numéro fortement aléatoire
-        return $prefix.'-'.time().'-'.rand(1000, 9999);
+        return $prefix . '-' . time() . '-' . rand(1000, 9999);
     }
 
     public function updateProductStock($prodId, $mouvType, $quantity)
@@ -178,24 +180,29 @@ trait ApiAppUtilityTrait
 
     public function dispatchTableSync(string ...$tableClasses): void
     {
-        if (! $this->isLocalInstance()) {
+        if (! $this->isLocalInstance() || $tableClasses === []) {
             return;
         }
 
-        foreach ($tableClasses as $tableClass) {
-            DataSynchronJob::dispatch($tableClass);
+        if (count($tableClasses) === 1) {
+            DataSynchronJob::dispatch($tableClasses[0]);
+
+            return;
         }
+
+        SyncTableGroupJob::dispatch($tableClasses);
     }
 
     public function synchSalesAndInvoices()
     {
         $this->dispatchTableSync(
+            Client::class,
             Sale::class,
             SaleDetail::class,
             Invoice::class,
             InvoiceDetail::class,
-            Mouvement::class,
             Produit::class,
+            Mouvement::class,
         );
     }
 
