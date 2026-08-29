@@ -703,6 +703,8 @@ class InvoiceController extends Controller
                 request()->method(),
             );
 
+            $this->dispatchTableSync(Invoice::class, InvoiceDetail::class);
+
             return response()->json([
                 'status' => 201,
                 'success' => true,
@@ -834,6 +836,8 @@ class InvoiceController extends Controller
                 request()->method(),
             );
 
+            $this->dispatchTableSync(Invoice::class, InvoiceDetail::class);
+
             return response()->json([
                 'status' => 200,
                 'success' => true,
@@ -910,6 +914,8 @@ class InvoiceController extends Controller
             request()->url(),
             request()->method(),
         );
+
+        $this->dispatchTableSync(Invoice::class, InvoiceDetail::class);
 
         return response()->json([
             'status' => 201,
@@ -1010,6 +1016,8 @@ class InvoiceController extends Controller
                 request()->url(),
                 request()->method(),
             );
+
+            $this->dispatchTableSync(Invoice::class, InvoiceDetail::class);
 
             $invoice = Invoice::with(['details.produit', 'client'])->find($newInvoice->id);
 

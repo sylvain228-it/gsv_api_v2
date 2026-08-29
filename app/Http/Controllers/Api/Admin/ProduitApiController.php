@@ -129,7 +129,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des produits.',
             ], 500);
         }
@@ -205,7 +205,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des produits.',
             ], 500);
         }
@@ -230,7 +230,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Impossible de trouver le produit.',
             ], 500);
         }
@@ -307,7 +307,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Échec de la création du produit.',
             ], 500);
         }
@@ -415,7 +415,7 @@ class ProduitApiController extends Controller
 
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Échec de la création du produit.',
             ], 500);
         }
@@ -481,7 +481,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Échec de la mise à jour du produit.',
             ], 500);
         }
@@ -524,7 +524,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Échec de la mise à jour unité du produit.',
             ], 500);
         }
@@ -592,7 +592,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des produits avec un stock faible.',
             ], 500);
         }
@@ -611,7 +611,7 @@ class ProduitApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des produits en rupture de stock.',
             ], 500);
         }

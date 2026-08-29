@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\LogAuditJob;
+use App\Models\Inventaire;
 use App\Models\InventaireDetail;
 use App\Models\User;
 use App\Traits\ApiAppUtilityTrait;
@@ -163,6 +164,8 @@ class InventoryDetailsController extends Controller
                 request()->url(),
                 request()->method(),
             );
+
+            $this->dispatchTableSync(Inventaire::class, InventaireDetail::class);
 
             return response()->json([
                 'status' => 200,

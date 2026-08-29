@@ -276,7 +276,7 @@ class InventoryController extends Controller
         } catch (Exception $e) {
 
             DB::rollBack();
-            Log::error('Error occurred while recording inventory and inventory details: '.$e->getMessage());
+            Log::error('Error occurred while recording inventory and inventory details: ' . $e->getMessage());
 
             return response()->json([
                 'status' => 500,
@@ -339,7 +339,7 @@ class InventoryController extends Controller
         }
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
-            'reference' => 'required|string|unique:inventaires,reference,'.$id,
+            'reference' => 'required|string|unique:inventaires,reference,' . $id,
             'description' => 'nullable|string',
             'date' => 'required|date',
         ]);
@@ -505,7 +505,7 @@ class InventoryController extends Controller
                             'saved_code' => uniqid('mouv_'),
                             'produit_id' => $detail->produit_id,
                             'type' => 'inventory',
-                            'ref' => 'INV_'.$inventory->id,
+                            'ref' => 'INV_' . $inventory->id,
                             'quantity' => $detail->stock_physique,
                             'old_stock' => $product->stock,
                             'new_stock' => $detail->stock_physique,
@@ -519,13 +519,13 @@ class InventoryController extends Controller
 
                         if ($detail->ecart != 0) {
                             $oldStock = $product->stock;
-                            $signedQty = ($detail->ecart > 0 ? '+' : '').$detail->ecart;
+                            $signedQty = ($detail->ecart > 0 ? '+' : '') . $detail->ecart;
                             $newStock = $this->updateProductStock($product->id, 'ajust', $signedQty);
                             $mouv[] = Mouvement::create([
                                 'saved_code' => uniqid('mouv_'),
                                 'produit_id' => $detail->produit_id,
                                 'type' => 'ajust',
-                                'ref' => 'INV_'.$inventory->id.'_AD',
+                                'ref' => 'INV_' . $inventory->id . '_AD',
                                 'unit' => $product->unit,
                                 'quantity' => $detail->ecart,
                                 'old_stock' => $oldStock,
@@ -564,7 +564,7 @@ class InventoryController extends Controller
             );
 
             if ($mouvCreated['mouv'] !== []) {
-                $mouvIds = array_map(fn ($m) => $m->id, $mouvCreated['mouv']);
+                $mouvIds = array_map(fn($m) => $m->id, $mouvCreated['mouv']);
                 LogAuditJob::dispatch(
                     Auth::id(),
                     'create',
@@ -577,6 +577,13 @@ class InventoryController extends Controller
                 );
             }
 
+            $this->dispatchTableSync(
+                Inventaire::class,
+                InventaireDetail::class,
+                Produit::class,
+                Mouvement::class,
+            );
+
             return response()->json([
                 'status' => 200,
                 'message' => 'Inventaire clôturé avec succès',
@@ -585,7 +592,7 @@ class InventoryController extends Controller
         } catch (HttpResponseException $e) {
             throw $e;
         } catch (Exception $e) {
-            Log::error('Erreur clôture inventaire: '.$e->getMessage().'Trace : '.$e->getTraceAsString());
+            Log::error('Erreur clôture inventaire: ' . $e->getMessage() . 'Trace : ' . $e->getTraceAsString());
 
             return response()->json([
                 'status' => 500,
@@ -629,20 +636,20 @@ class InventoryController extends Controller
                 $mouv = [];
 
                 if ($inventory->status === 'completed') {
-                    $ref = 'INV_'.$inventory->id;
+                    $ref = 'INV_' . $inventory->id;
                     Mouvement::where('type', 'inventory')->where('ref', $ref)->update(['is_deleted' => 1, 'synced' => 0]);
                     foreach ($details as $detail) {
                         $product = Produit::where('id', $detail->produit_id)->lockForUpdate()->first();
                         if ($product && $detail->ecart != 0) {
                             $oldStock = $product->stock;
                             $reverseEcart = -$detail->ecart;
-                            $signedQty = ($reverseEcart > 0 ? '+' : '').$reverseEcart;
+                            $signedQty = ($reverseEcart > 0 ? '+' : '') . $reverseEcart;
                             $newStock = $this->updateProductStock($product->id, 'ajust', $signedQty);
                             $mouv[] = Mouvement::create([
                                 'saved_code' => uniqid('mouv_'),
                                 'produit_id' => $detail->produit_id,
                                 'type' => 'ajust',
-                                'ref' => 'INV_'.$inventory->id.'_AD',
+                                'ref' => 'INV_' . $inventory->id . '_AD',
                                 'quantity' => $reverseEcart,
                                 'unit' => $product->unit,
                                 'old_stock' => $oldStock,
@@ -675,7 +682,7 @@ class InventoryController extends Controller
             );
 
             if ($mouvCreated !== []) {
-                $mouvIds = array_map(fn ($m) => $m->id, $mouvCreated);
+                $mouvIds = array_map(fn($m) => $m->id, $mouvCreated);
                 LogAuditJob::dispatch(
                     Auth::id(),
                     'create',
@@ -688,12 +695,19 @@ class InventoryController extends Controller
                 );
             }
 
+            $this->dispatchTableSync(
+                Inventaire::class,
+                InventaireDetail::class,
+                Produit::class,
+                Mouvement::class,
+            );
+
             return response()->json([
                 'status' => 200,
                 'message' => 'Inventaire supprimé avec succès',
             ], 200);
         } catch (\Throwable $e) {
-            Log::error('Erreur lors de la suppression inventaire :: '.$e->getMessage().'Trace : '.$e->getTraceAsString());
+            Log::error('Erreur lors de la suppression inventaire :: ' . $e->getMessage() . 'Trace : ' . $e->getTraceAsString());
 
             return response()->json([
                 'message' => 'Erreur suppression inventaire',

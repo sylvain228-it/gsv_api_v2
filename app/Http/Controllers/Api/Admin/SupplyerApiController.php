@@ -28,7 +28,7 @@ class SupplyerApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Une erreur est survenue lors de la récupération des Supplyers.',
             ], 500);
         }
@@ -53,7 +53,7 @@ class SupplyerApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Impossible de trouver le fournisseur.',
             ], 500);
         }
@@ -96,7 +96,6 @@ class SupplyerApiController extends Controller
             unset($data['saved_code']);
             $data['saved_code'] = $clientSavedCode ?: uniqid('sup_');
             $supplyer = Supplyer::create($data);
-            $this->dispatchTableSync(Supplyer::class);
             LogAuditJob::dispatch(
                 Auth::id(),
                 'create',
@@ -108,6 +107,7 @@ class SupplyerApiController extends Controller
                 request()->method(),
             );
 
+            $this->dispatchTableSync(Supplyer::class);
             return response()->json([
                 'status' => 201,
                 'message' => 'Supplyer créé avec succès.',
@@ -116,7 +116,7 @@ class SupplyerApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Échec de la création du fournisseur.',
             ], 500);
         }
@@ -127,8 +127,8 @@ class SupplyerApiController extends Controller
         try {
             $validator = Validator::make($request->all(), [
                 'name' => 'sometimes|required|string|max:255',
-                'email' => 'sometimes|nullable|email|unique:supplyers,email,'.$id,
-                'phone' => 'sometimes|required|string|max:20|unique:supplyers,phone,'.$id,
+                'email' => 'sometimes|nullable|email|unique:supplyers,email,' . $id,
+                'phone' => 'sometimes|required|string|max:20|unique:supplyers,phone,' . $id,
                 'adresse' => 'sometimes|nullable|string|max:500',
                 // Version vue par le client avant modification, pour détecter un
                 // conflit avec une écriture concurrente.
@@ -165,7 +165,6 @@ class SupplyerApiController extends Controller
             $oldValues = $supplyer->only(['name', 'email', 'phone', 'adresse']);
             $data['synced'] = 0;
             $supplyer->update($data);
-            $this->dispatchTableSync(Supplyer::class);
             LogAuditJob::dispatch(
                 Auth::id(),
                 'update',
@@ -176,6 +175,7 @@ class SupplyerApiController extends Controller
                 request()->url(),
                 request()->method(),
             );
+            $this->dispatchTableSync(Supplyer::class);
 
             return response()->json([
                 'status' => 200,
@@ -184,7 +184,7 @@ class SupplyerApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Échec de la mise à jour du fournisseur.',
             ], 500);
         }
@@ -208,7 +208,6 @@ class SupplyerApiController extends Controller
             }
             $supplyerForAudit = $supplyer->only(['id', 'name', 'email', 'phone', 'adresse']);
             $supplyer->update(['is_deleted' => 1, 'synced' => 0]);
-            $this->dispatchTableSync(Supplyer::class);
             LogAuditJob::dispatch(
                 Auth::id(),
                 'delete',
@@ -219,6 +218,7 @@ class SupplyerApiController extends Controller
                 request()->url(),
                 request()->method(),
             );
+            $this->dispatchTableSync(Supplyer::class);
 
             return response()->json([
                 'status' => 200,
@@ -227,7 +227,7 @@ class SupplyerApiController extends Controller
         } catch (Exception $e) {
             return response()->json([
                 'status' => 500,
-                'error' => 'Error: '.$e->getMessage(),
+                'error' => 'Error: ' . $e->getMessage(),
                 'message' => 'Échec de la suppression du fournisseur.',
             ], 500);
         }
